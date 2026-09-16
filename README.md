@@ -16,6 +16,6 @@ npm run cf-typegen
 Pass the `CloudflareBindings` as generics when instantiation `Hono`:
 
 ```ts
-// src/index.ts
+// app/server.ts
 const app = new Hono<{ Bindings: CloudflareBindings }>();
 ```

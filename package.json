@@ -12,10 +12,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "hono": "^4.13.8"
+    "@hono/inertia": "^0.7.2",
+    "@hono/zod-validator": "^0.9.1",
+    "@inertiajs/core": "^3.7.1",
+    "@inertiajs/vue3": "^3.7.1",
+    "hono": "^4.13.8",
+    "vue": "^3.5.42",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.44.0",
+    "@vitejs/plugin-vue": "^6.0.9",
+    "@vue/server-renderer": "^3.5.42",
     "oxfmt": "^0.68.0",
     "oxlint": "^1.83.0",
     "typescript": "^7.0.2",
