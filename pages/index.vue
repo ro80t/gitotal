@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from "@void/vue";
 import { ref } from "vue";
+import { REPO_URL } from "../src/site";
 
 const router = useRouter();
 const username = ref("");
@@ -10,102 +11,195 @@ function go() {
   if (name) router.visit(`/u/${encodeURIComponent(name)}`);
 }
 
-const githubExample = JSON.stringify({
-  $schema: "https://gitotal.com/schema/github.json",
-  accounts: [
-    { type: "gitlab", username: "your-gitlab-name" },
-    { type: "forgejo", host: "codeberg.org", username: "your-codeberg-name" },
-    { type: "gitea", host: "git.example.com", username: "you" },
-  ],
-});
+const githubExample = JSON.stringify(
+  {
+    $schema: "https://gitotal.com/schema/github.json",
+    accounts: [
+      { type: "gitlab", username: "your-gitlab-name" },
+      { type: "forgejo", host: "codeberg.org", username: "your-codeberg-name" },
+      { type: "gitea", host: "git.example.com", username: "you" },
+    ],
+  },
+  null,
+  2,
+);
 
-const linkedExample = JSON.stringify({
-  $schema: "https://gitotal.com/schema/linked.json",
-  github: "your-github-name",
-});
+const linkedExample = JSON.stringify(
+  {
+    $schema: "https://gitotal.com/schema/linked.json",
+    github: "your-github-name",
+  },
+  null,
+  2,
+);
+
+const apiExample = "curl https://gitotal.com/api/u/<github-username>";
+
+const copied = ref<string | null>(null);
+
+async function copy(id: string, text: string) {
+  await navigator.clipboard.writeText(text);
+  copied.value = id;
+  setTimeout(() => (copied.value = null), 1500);
+}
+
+const hosts = ["GitHub", "GitLab", "Gitea", "Forgejo", "Codeberg", "Self-hosted"];
+
+const steps = [
+  {
+    title: "GitHub is the anchor",
+    body: "gitotal reads gitotal/config.json from your profile repository github.com/<you>/<you> to find your other accounts.",
+  },
+  {
+    title: "Every account confirms the link",
+    body: "Each listed account must point back to your GitHub username from its own <name>/<name> repository, so nobody can claim accounts that aren't theirs.",
+  },
+  {
+    title: "Stats add up at the edge",
+    body: "Public numbers come straight from each host's API and are cached on Cloudflare for up to an hour. No sign-up, no database, no tracking.",
+  },
+];
+
+// Illustrative numbers for the hero card, not a real profile.
+const preview = [
+  { host: "github.com", label: "GitHub", stars: 1280 },
+  { host: "gitlab.com", label: "GitLab", stars: 214 },
+  { host: "codeberg.org", label: "Forgejo", stars: 97 },
+];
 </script>
 
 <template>
   <section class="hero">
-    <h1>All your Git stats, in one place.</h1>
-    <p class="lead">
-      gitotal adds up your public repositories, stars, forks and followers from GitHub, GitLab,
-      Gitea and Forgejo — including self-hosted instances — and shows them on a single page.
-    </p>
-    <form class="lookup" @submit.prevent="go">
-      <label for="username">gitotal.com/</label>
-      <input
-        id="username"
-        v-model="username"
-        name="username"
-        placeholder="github-username"
-        autocomplete="off"
-        spellcheck="false"
-        required
-      />
-      <button type="submit">View stats</button>
-    </form>
-    <p class="hint">
-      Every profile lives at <code>gitotal.com/u/&lt;github-username&gt;</code>.
-      <code>gitotal.com/&lt;github-username&gt;</code> redirects there.
-    </p>
+    <div class="hero-copy">
+      <p class="eyebrow">Open source · Free · No sign-up</p>
+      <h1>All your Git stats,<br /><span class="accent">in one place.</span></h1>
+      <p class="lead">
+        gitotal adds up your public repositories, stars, forks and followers across GitHub, GitLab,
+        Gitea and Forgejo — including self-hosted instances — on a single, shareable page.
+      </p>
+
+      <form class="lookup" @submit.prevent="go">
+        <label for="username" class="lookup-prefix">gitotal.com/u/</label>
+        <input
+          id="username"
+          v-model="username"
+          name="username"
+          placeholder="github-username"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          required
+        />
+        <button type="submit">View stats →</button>
+      </form>
+
+      <p class="hint">
+        Tip: <code>gitotal.com/&lt;username&gt;</code> redirects to the profile too.
+      </p>
+    </div>
+
+    <div class="preview-card" aria-hidden="true">
+      <div class="preview-head">
+        <img src="/icon.svg" alt="" width="40" height="40" />
+        <div>
+          <strong>your-name</strong>
+          <span class="muted small">3 accounts · example</span>
+        </div>
+      </div>
+      <div class="preview-totals">
+        <div><strong>57</strong><span>repositories</span></div>
+        <div><strong>1,591</strong><span>stars</span></div>
+      </div>
+      <ul class="preview-rows">
+        <li v-for="row in preview" :key="row.host">
+          <span class="dot" :class="`dot-${row.label.toLowerCase()}`"></span>
+          <span class="grow">{{ row.label }} <span class="muted small">{{ row.host }}</span></span>
+          <span class="num">★ {{ row.stars.toLocaleString("en-US") }}</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="hosts" aria-label="Supported hosts">
+    <span v-for="host in hosts" :key="host" class="chip">{{ host }}</span>
   </section>
 
   <section>
-    <h2>How it works</h2>
-    <ol class="steps">
-      <li>
-        <strong>Your GitHub account is the anchor.</strong> gitotal reads
-        <code>gitotal/config.json</code> from your profile repository
-        <code>github.com/&lt;you&gt;/&lt;you&gt;</code> to find your other accounts.
-      </li>
-      <li>
-        <strong>Each linked account confirms it.</strong> For every GitLab, Gitea or Forgejo account
-        listed, gitotal reads <code>gitotal/config.json</code> from that account's
-        <code>&lt;name&gt;/&lt;name&gt;</code> repository. The account is counted only if that file
-        names your GitHub username — so nobody can claim accounts that are not theirs.
-      </li>
-      <li>
-        <strong>Stats are added up.</strong> Public numbers come straight from each host's API and
-        are cached at the edge for up to an hour. No sign-up, no database, no tracking.
+    <p class="eyebrow">How it works</p>
+    <h2>Verified in both directions</h2>
+    <ol class="cards">
+      <li v-for="(step, i) in steps" :key="step.title" class="card">
+        <span class="step-no">{{ i + 1 }}</span>
+        <h3>{{ step.title }}</h3>
+        <p>{{ step.body }}</p>
       </li>
     </ol>
   </section>
 
   <section id="setup">
-    <h2>Setup</h2>
-    <h3>1. On GitHub</h3>
-    <p>
-      Create <code>gitotal/config.json</code> in
-      <code>github.com/&lt;you&gt;/&lt;you&gt;</code> (the repository that holds your profile
-      README). <code>type</code> is <code>gitlab</code>, <code>gitea</code> or <code>forgejo</code>;
-      <code>host</code> defaults to gitlab.com, gitea.com and codeberg.org respectively. Up to 8
-      accounts.
+    <p class="eyebrow">Setup</p>
+    <h2>Two small JSON files</h2>
+    <p class="muted">
+      <code>type</code> is <code>gitlab</code>, <code>gitea</code> or <code>forgejo</code>.
+      <code>host</code> defaults to gitlab.com, gitea.com and codeberg.org. Up to 8 accounts.
     </p>
-    <pre><code>{{ githubExample }}</code></pre>
-    <p>Schema: <a href="/schema/github.json">gitotal.com/schema/github.json</a></p>
 
-    <h3>2. On every linked account</h3>
-    <p>
-      Create a public repository named after your username on that host (for example
-      <code>gitlab.com/&lt;name&gt;/&lt;name&gt;</code>) and add <code>gitotal/config.json</code>
-      pointing back to your GitHub account:
-    </p>
-    <pre><code>{{ linkedExample }}</code></pre>
-    <p>Schema: <a href="/schema/linked.json">gitotal.com/schema/linked.json</a></p>
+    <div class="code-grid">
+      <figure class="code-panel">
+        <figcaption>
+          <span
+            ><span class="badge">1</span>
+            github.com/&lt;you&gt;/&lt;you&gt;/gitotal/config.json</span
+          >
+          <button type="button" @click="copy('github', githubExample)">
+            {{ copied === "github" ? "Copied" : "Copy" }}
+          </button>
+        </figcaption>
+        <pre><code>{{ githubExample }}</code></pre>
+        <a class="schema-link" href="/schema/github.json">JSON Schema →</a>
+      </figure>
 
-    <h3>3. Done</h3>
-    <p>
-      Open <code>gitotal.com/u/&lt;you&gt;</code>. Changes show up within an hour. Accounts that
-      could not be verified are listed with the reason, so you can fix them.
+      <figure class="code-panel">
+        <figcaption>
+          <span
+            ><span class="badge">2</span>
+            &lt;host&gt;/&lt;name&gt;/&lt;name&gt;/gitotal/config.json</span
+          >
+          <button type="button" @click="copy('linked', linkedExample)">
+            {{ copied === "linked" ? "Copied" : "Copy" }}
+          </button>
+        </figcaption>
+        <pre><code>{{ linkedExample }}</code></pre>
+        <a class="schema-link" href="/schema/linked.json">JSON Schema →</a>
+      </figure>
+    </div>
+
+    <p class="muted">
+      Then open <code>gitotal.com/u/&lt;you&gt;</code>. Changes show up within an hour, and accounts
+      that couldn't be verified are listed with the reason.
     </p>
   </section>
 
-  <section>
-    <h2>API</h2>
-    <p>
-      The same data is available as JSON at <code>GET /api/u/&lt;github-username&gt;</code>, with
-      CORS enabled.
-    </p>
+  <section class="split">
+    <div>
+      <p class="eyebrow">API</p>
+      <h2>Same data, as JSON</h2>
+      <p class="muted">Public, CORS-enabled and cached. Build your own README widgets with it.</p>
+    </div>
+    <figure class="code-panel">
+      <figcaption>
+        <span>Terminal</span>
+        <button type="button" @click="copy('api', apiExample)">
+          {{ copied === "api" ? "Copied" : "Copy" }}
+        </button>
+      </figcaption>
+      <pre><code>{{ apiExample }}</code></pre>
+    </figure>
+  </section>
+
+  <section class="cta">
+    <h2>Built in the open</h2>
+    <p class="muted">gitotal is open source. Issues, ideas and pull requests are welcome.</p>
+    <a class="button" :href="REPO_URL" rel="noopener">Star on GitHub</a>
   </section>
 </template>
