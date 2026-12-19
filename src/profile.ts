@@ -1,12 +1,15 @@
 import { waitUntil } from "void";
+import { z } from "zod";
 import { SITE_URL } from "./site";
 import {
   allowsGithubUser,
   parseGithubConfig,
   parseLinkedConfig,
+  providerSchema,
   type LinkedAccountRef,
 } from "./config";
 import {
+  accountStatsSchema,
   configUrl,
   fetchConfigFile,
   fetchGitea,
@@ -16,28 +19,37 @@ import {
   type AccountStats,
 } from "./providers";
 
-export interface RejectedAccount extends LinkedAccountRef {
-  reason: string;
-}
+const rejectedAccountSchema = z.object({
+  type: providerSchema,
+  host: z.string(),
+  username: z.string(),
+  reason: z.string(),
+});
 
-export interface Profile {
-  username: string;
-  accounts: AccountStats[];
-  rejected: RejectedAccount[];
-  configError: string | null;
-  totals: {
-    accounts: number;
-    repos: number;
-    stars: number;
-    forks: number;
-    followers: number;
+export type RejectedAccount = z.infer<typeof rejectedAccountSchema>;
+
+const profileSchema = z.object({
+  username: z.string(),
+  accounts: z.array(accountStatsSchema),
+  rejected: z.array(rejectedAccountSchema),
+  configError: z.string().nullable(),
+  totals: z.object({
+    accounts: z.number(),
+    repos: z.number(),
+    stars: z.number(),
+    forks: z.number(),
+    followers: z.number(),
     /** Sum over accounts whose host exposes it. */
-    contributionsLastYear: number;
+    contributionsLastYear: z.number(),
     /** GitHub only (needs GITHUB_TOKEN); other hosts expose no all-time count. */
-    contributionsAllTime: number | null;
-  };
-  fetchedAt: string;
-}
+    contributionsAllTime: z.number().nullable(),
+  }),
+  fetchedAt: z.string(),
+});
+
+export type Profile = z.infer<typeof profileSchema>;
+
+const cachedProfileSchema = z.object({ profile: profileSchema.nullable() });
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -134,8 +146,10 @@ export async function getProfile(username: string, githubToken?: string): Promis
   // Keyed by build, so a deploy never serves profiles cached in an older shape.
   const key = new Request(`${SITE_URL}/__cache/profile/${__BUILD_ID__}/${username.toLowerCase()}`);
 
+  // A cached entry that no longer matches the schema is treated as a miss and rebuilt.
   const hit = await cache?.match(key);
-  if (hit) return ((await hit.json()) as { profile: Profile | null }).profile;
+  const cached = hit && cachedProfileSchema.safeParse(await hit.json().catch(() => null));
+  if (cached?.success) return cached.data.profile;
 
   const profile = await buildProfile(username, githubToken);
 

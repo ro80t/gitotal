@@ -8,7 +8,7 @@ import { SITE_URL } from "./site";
 // GitHub needs up to 7, each linked account up to 5 (config, user, 2 repo pages, contributions).
 export const MAX_ACCOUNTS = 8;
 
-const providerSchema = z.enum(["gitlab", "gitea", "forgejo", "bitbucket"], {
+export const providerSchema = z.enum(["gitlab", "gitea", "forgejo", "bitbucket"], {
   error: 'type must be "gitlab", "gitea", "forgejo" or "bitbucket"',
 });
 export type LinkedProvider = z.infer<typeof providerSchema>;

@@ -5,7 +5,7 @@ vi.mock("void", () => ({ waitUntil: () => {} }));
 const { parseGithubConfig, parseLinkedConfig, allowsGithubUser, jsonSchemas } =
   await import("../src/config");
 const { redirectTarget } = await import("../src/redirect");
-const { buildProfile } = await import("../src/profile");
+const { buildProfile, getProfile } = await import("../src/profile");
 const {
   enc,
   httpsUrl,
@@ -427,5 +427,45 @@ describe("fetchBitbucket", () => {
       createdAt: "2020-01-01T00:00:00Z",
     });
     expect(await fetchBitbucket("ghost")).toBeNull();
+  });
+});
+
+describe("getProfile cache", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("rebuilds when a cached profile does not match the schema", async () => {
+    const stale = { profile: { username: "old", accounts: [], totals: { repos: 1 } } };
+    vi.stubGlobal("caches", {
+      default: { match: async () => Response.json(stale), put: async () => {} },
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 404 }));
+
+    expect(await getProfile("ghost")).toBeNull();
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+});
+
+describe("fetchGitlab", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("counts projects that omit forked_from_project (anonymous responses)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v4/users?")) return Response.json([{ id: 1, username: "me" }]);
+      if (url.includes("/projects?")) {
+        return Response.json([
+          { star_count: 3, forks_count: 1 },
+          { star_count: 5, forks_count: 2, forked_from_project: { id: 9 } },
+        ]);
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    expect(await fetchGitlab("gitlab.com", "me")).toMatchObject({ repos: 2, stars: 3, forks: 1 });
   });
 });

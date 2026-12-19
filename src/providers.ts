@@ -1,26 +1,29 @@
-import type { LinkedAccountRef } from "./config";
+import { z } from "zod";
+import { providerSchema } from "./config";
 
-export type Provider = "github" | LinkedAccountRef["type"];
-
-export interface AccountStats {
-  provider: Provider;
-  host: string;
-  username: string;
-  url: string;
-  name: string | null;
-  avatarUrl: string | null;
-  repos: number;
+/** Also validates profiles read back from the edge cache. */
+export const accountStatsSchema = z.object({
+  provider: z.enum(["github", ...providerSchema.options]),
+  host: z.string(),
+  username: z.string(),
+  url: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  repos: z.number(),
   /** null when the host has no such count (Bitbucket). */
-  stars: number | null;
-  forks: number | null;
-  followers: number | null;
-  following: number | null;
-  createdAt: string | null;
+  stars: z.number().nullable(),
+  forks: z.number().nullable(),
+  followers: z.number().nullable(),
+  following: z.number().nullable(),
+  createdAt: z.string().nullable(),
   /** Contributions in the last 365 days, as the host counts them; null when unavailable. */
-  contributionsLastYear: number | null;
+  contributionsLastYear: z.number().nullable(),
   /** All-time contributions; only GitHub with a token exposes this. */
-  contributionsAllTime: number | null;
-}
+  contributionsAllTime: z.number().nullable(),
+});
+
+export type AccountStats = z.infer<typeof accountStatsSchema>;
+export type Provider = AccountStats["provider"];
 
 /** A non-2xx, non-404 upstream response, or a redirect gitotal refused to follow. */
 export class HttpError extends Error {
@@ -45,25 +48,34 @@ const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const GITHUB_REPO_PAGES = 3;
 const LINKED_REPO_PAGES = 2;
 
-type Json = Record<string, unknown>;
+// Field schemas for upstream JSON. Upstream hosts (self-hosted ones included) are untrusted, so a
+// malformed field falls back to 0/null instead of failing the whole account.
+const count = z.int().nonnegative().catch(0);
+const optionalCount = z.int().nonnegative().nullable().catch(null);
+const shortText = z
+  .string()
+  .min(1)
+  .transform((s) => s.slice(0, 100))
+  .nullable()
+  .catch(null);
+const date = z
+  .string()
+  .refine((s) => !Number.isNaN(Date.parse(s)))
+  .transform((s) => s.slice(0, 40))
+  .nullable()
+  .catch(null);
+/** Only https URLs from upstream are rendered as links/images (blocks javascript:, data: …). */
+const httpsUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((s) => URL.canParse(s) && new URL(s).protocol === "https:")
+  .nullable()
+  .catch(null);
 
-const isRecord = (value: unknown): value is Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+export const httpsUrl = (value: unknown): string | null => httpsUrlSchema.parse(value);
 
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
-const count = (value: unknown) => (isCount(value) ? value : 0);
-const optionalCount = (value: unknown) => (isCount(value) ? value : null);
-
-const shortText = (value: unknown, maxLength = 100) =>
-  typeof value === "string" && value ? value.slice(0, maxLength) : null;
-
-const date = (value: unknown) =>
-  typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value.slice(0, 40) : null;
-
-const sameName = (value: unknown, expected: string): value is string =>
-  typeof value === "string" && value.toLowerCase() === expected.toLowerCase();
+const sameName = (value: string, expected: string) =>
+  value.toLowerCase() === expected.toLowerCase();
 
 /**
  * GET with a timeout; null on 404. Redirects are followed only within the same origin, so a
@@ -131,28 +143,41 @@ async function readText(res: Response, maxBytes: number): Promise<string> {
   return new Blob(chunks as BlobPart[]).text();
 }
 
-async function getJson(
+interface JsonOptions {
+  headers?: Record<string, string>;
+  maxBytes?: number;
+  body?: string;
+}
+
+/** Fetches JSON and validates it with `schema`; null on 404 or when it does not match. */
+async function getJson<S extends z.ZodType>(
   url: string,
-  headers?: Record<string, string>,
-  maxBytes = MAX_JSON_BYTES,
-  body?: string,
-): Promise<unknown> {
+  schema: S,
+  { headers, maxBytes = MAX_JSON_BYTES, body }: JsonOptions = {},
+): Promise<z.output<S> | null> {
   const res = await request(url, headers, body);
   if (!res) return null;
 
   const text = await readText(res, maxBytes);
 
+  let json: unknown;
   try {
-    return JSON.parse(text) as unknown;
+    json = JSON.parse(text);
   } catch {
     throw new Error(`${new URL(url).host} returned invalid JSON`);
   }
+
+  const result = schema.safeParse(json);
+  return result.success ? result.data : null;
 }
 
-/** Fetches and JSON-parses a gitotal/config.json; null when it does not exist. */
+/**
+ * Fetches and JSON-parses a gitotal/config.json; null when it does not exist. Its shape is
+ * validated by the zod schemas in config.ts, which give users readable error messages.
+ */
 export async function fetchConfigFile(url: string): Promise<unknown> {
   try {
-    return await getJson(url, undefined, MAX_CONFIG_BYTES);
+    return await getJson(url, z.unknown(), { maxBytes: MAX_CONFIG_BYTES });
   } catch (e) {
     if (e instanceof Error && e.message.endsWith("invalid JSON")) {
       throw new Error("config.json is not valid JSON");
@@ -172,13 +197,6 @@ export function enc(value: string | number): string {
   if (s === "" || s === "." || s === "..") throw new Error(`invalid path segment "${s}"`);
 
   return encodeURIComponent(s);
-}
-
-/** Only https URLs from upstream are rendered as links/images (blocks javascript:, data: …). */
-export function httpsUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return null;
-
-  return new URL(value).protocol === "https:" ? value : null;
 }
 
 export const configUrl = {
@@ -202,32 +220,35 @@ interface RepoTotals {
 
 interface RepoFields {
   fork: boolean;
-  stars: unknown;
-  forks: unknown;
+  stars: number;
+  forks: number;
 }
+
+// Items are validated one by one so a single malformed repo doesn't discard the page.
+const unknownList = z.array(z.unknown());
 
 async function sumRepos(
   pages: number,
   pageSize: number,
   pageUrl: (page: number) => string,
-  read: (repo: Json) => RepoFields,
+  repoSchema: z.ZodType<RepoFields>,
   headers?: Record<string, string>,
 ): Promise<RepoTotals> {
   const totals = { repos: 0, stars: 0, forks: 0 };
 
   for (let page = 1; page <= pages; page++) {
-    const list = await getJson(pageUrl(page), headers);
-    if (!Array.isArray(list)) break;
+    const list = await getJson(pageUrl(page), unknownList, { headers });
+    if (!list) break;
 
     for (const item of list) {
-      if (!isRecord(item)) continue;
+      const repo = repoSchema.safeParse(item);
+      if (!repo.success) continue;
 
       totals.repos++;
-      const repo = read(item);
-      if (repo.fork) continue;
+      if (repo.data.fork) continue;
 
-      totals.stars += count(repo.stars);
-      totals.forks += count(repo.forks);
+      totals.stars += repo.data.stars;
+      totals.forks += repo.data.forks;
     }
 
     if (list.length < pageSize) break;
@@ -243,6 +264,15 @@ interface Contributions {
   lastYear: number | null;
   allTime: number | null;
 }
+
+const collectionSchema = z
+  .object({ contributionCalendar: z.object({ totalContributions: optionalCount }) })
+  .nullable()
+  .catch(null);
+
+const graphqlSchema = z.object({
+  data: z.object({ user: z.record(z.string(), collectionSchema) }),
+});
 
 /**
  * One GraphQL request: the last-year calendar plus one aliased collection per calendar year since
@@ -268,20 +298,13 @@ async function githubContributionsGraphql(
     "query($login: String!) { user(login: $login) { " +
     `lastYear: contributionsCollection { contributionCalendar { totalContributions } }\n${perYear} } }`;
 
-  const json = await getJson(
-    "https://api.github.com/graphql",
-    { ...headers, "content-type": "application/json" },
-    MAX_JSON_BYTES,
-    JSON.stringify({ query, variables: { login } }),
-  );
+  const json = await getJson("https://api.github.com/graphql", graphqlSchema, {
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ query, variables: { login } }),
+  });
 
-  const user =
-    isRecord(json) && isRecord(json.data) && isRecord(json.data.user) ? json.data.user : {};
-  const total = (key: string) => {
-    const collection = user[key];
-    if (!isRecord(collection) || !isRecord(collection.contributionCalendar)) return null;
-    return optionalCount(collection.contributionCalendar.totalContributions);
-  };
+  const user = json?.data.user ?? {};
+  const total = (key: string) => user[key]?.contributionCalendar.totalContributions ?? null;
 
   const yearly = years.map((y) => total(`y${y}`));
   return {
@@ -314,30 +337,57 @@ async function githubContributions(
 }
 
 /** Sums `entries` whose time falls within the last 365 days. */
-function sumLastYear(entries: Iterable<[time: number, count: unknown]>): number {
+function sumLastYear(entries: Iterable<[time: number, count: number]>): number {
   const since = Date.now() - YEAR_MS;
   let total = 0;
-  for (const [time, n] of entries) if (time >= since) total += count(n);
+  for (const [time, n] of entries) if (time >= since) total += n;
   return total;
 }
 
 /** GitLab's public profile calendar: { "YYYY-MM-DD": count } for the past year. */
+const gitlabCalendarSchema = z.record(z.string(), count);
+
 async function gitlabContributions(host: string, username: string): Promise<number | null> {
-  const calendar = await getJson(`https://${host}/users/${enc(username)}/calendar.json`);
-  if (!isRecord(calendar)) return null;
+  const calendar = await getJson(
+    `https://${host}/users/${enc(username)}/calendar.json`,
+    gitlabCalendarSchema,
+  );
+  if (!calendar) return null;
 
   return sumLastYear(Object.entries(calendar).map(([day, n]) => [Date.parse(day), n]));
 }
 
 /** Gitea/Forgejo heatmap: [{ timestamp (seconds), contributions }]. */
+const heatmapEntrySchema = z.object({ timestamp: count, contributions: count });
+
 async function giteaContributions(host: string, username: string): Promise<number | null> {
-  const heatmap = await getJson(`https://${host}/api/v1/users/${enc(username)}/heatmap`);
-  if (!Array.isArray(heatmap)) return null;
+  const heatmap = await getJson(
+    `https://${host}/api/v1/users/${enc(username)}/heatmap`,
+    unknownList,
+  );
+  if (!heatmap) return null;
 
   return sumLastYear(
-    heatmap.filter(isRecord).map((e) => [count(e.timestamp) * 1000, e.contributions]),
+    heatmap.flatMap((item) => {
+      const e = heatmapEntrySchema.safeParse(item);
+      return e.success ? [[e.data.timestamp * 1000, e.data.contributions] as [number, number]] : [];
+    }),
   );
 }
+
+const githubUserSchema = z.object({
+  login: z.string(),
+  name: shortText,
+  avatar_url: httpsUrlSchema,
+  public_repos: count,
+  followers: optionalCount,
+  following: optionalCount,
+  created_at: date,
+});
+
+const githubRepoSchema = z
+  .object({ fork: z.boolean().catch(false), stargazers_count: count, forks_count: count })
+  .transform((r) => ({ fork: r.fork, stars: r.stargazers_count, forks: r.forks_count }));
 
 /** GitHub stats; works with or without a token, and falls back to anonymous if the token is rejected. */
 export async function fetchGithub(username: string, token?: string): Promise<AccountStats | null> {
@@ -356,18 +406,20 @@ async function fetchGithubAs(username: string, token?: string): Promise<AccountS
   const headers: Record<string, string> = { "x-github-api-version": "2022-11-28" };
   if (token) headers.authorization = `Bearer ${token}`;
 
-  const user = await getJson(`https://api.github.com/users/${enc(username)}`, headers);
-  if (!isRecord(user) || typeof user.login !== "string") return null;
+  const user = await getJson(`https://api.github.com/users/${enc(username)}`, githubUserSchema, {
+    headers,
+  });
+  if (!user) return null;
   const login = user.login;
 
-  const createdAt = date(user.created_at);
+  const createdAt = user.created_at;
 
   const [{ stars, forks }, contributions] = await Promise.all([
     sumRepos(
       GITHUB_REPO_PAGES,
       100,
       (p) => `https://api.github.com/users/${enc(login)}/repos?type=owner&per_page=100&page=${p}`,
-      (r) => ({ fork: r.fork === true, stars: r.stargazers_count, forks: r.forks_count }),
+      githubRepoSchema,
       headers,
     ),
     githubContributions(login, createdAt, headers),
@@ -378,34 +430,51 @@ async function fetchGithubAs(username: string, token?: string): Promise<AccountS
     host: "github.com",
     username: login,
     url: `https://github.com/${enc(login)}`,
-    name: shortText(user.name),
-    avatarUrl: httpsUrl(user.avatar_url),
-    repos: count(user.public_repos),
+    name: user.name,
+    avatarUrl: user.avatar_url,
+    repos: user.public_repos,
     stars,
     forks,
-    followers: optionalCount(user.followers),
-    following: optionalCount(user.following),
+    followers: user.followers,
+    following: user.following,
     createdAt,
     contributionsLastYear: contributions.lastYear,
     contributionsAllTime: contributions.allTime,
   };
 }
 
+const gitlabUserSchema = z.object({
+  id: z.int(),
+  username: z.string(),
+  name: shortText,
+  avatar_url: httpsUrlSchema,
+});
+
+const gitlabRepoSchema = z
+  .object({ forked_from_project: z.unknown().optional(), star_count: count, forks_count: count })
+  .transform((r) => ({
+    fork: r.forked_from_project != null,
+    stars: r.star_count,
+    forks: r.forks_count,
+  }));
+
 export async function fetchGitlab(host: string, username: string): Promise<AccountStats | null> {
-  const users = await getJson(`https://${host}/api/v4/users?username=${enc(username)}`);
-  const user = Array.isArray(users)
-    ? users.find((u): u is Json => isRecord(u) && sameName(u.username, username))
-    : undefined;
-  if (!user || !Number.isSafeInteger(user.id)) return null;
+  const users = await getJson(
+    `https://${host}/api/v4/users?username=${enc(username)}`,
+    unknownList,
+  );
+  const user = users
+    ?.map((u) => gitlabUserSchema.safeParse(u).data)
+    .find((u) => u && sameName(u.username, username));
+  if (!user) return null;
 
   // ponytail: anonymous GitLab responses omit forked_from_project, so forks count as originals here.
   const [totals, contributionsLastYear] = await Promise.all([
     sumRepos(
       LINKED_REPO_PAGES,
       100,
-      (p) =>
-        `https://${host}/api/v4/users/${enc(user.id as number)}/projects?per_page=100&page=${p}`,
-      (r) => ({ fork: r.forked_from_project != null, stars: r.star_count, forks: r.forks_count }),
+      (p) => `https://${host}/api/v4/users/${enc(user.id)}/projects?per_page=100&page=${p}`,
+      gitlabRepoSchema,
     ),
     orNull(gitlabContributions(host, username)),
   ]);
@@ -415,8 +484,8 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
     host,
     username,
     url: `https://${host}/${enc(username)}`,
-    name: shortText(user.name),
-    avatarUrl: httpsUrl(user.avatar_url),
+    name: user.name,
+    avatarUrl: user.avatar_url,
     ...totals,
     followers: null,
     following: null,
@@ -426,21 +495,34 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
   };
 }
 
+const giteaUserSchema = z.object({
+  login: z.string(),
+  full_name: shortText,
+  avatar_url: httpsUrlSchema,
+  followers_count: optionalCount,
+  following_count: optionalCount,
+  created: date,
+});
+
+const giteaRepoSchema = z
+  .object({ fork: z.boolean().catch(false), stars_count: count, forks_count: count })
+  .transform((r) => ({ fork: r.fork, stars: r.stars_count, forks: r.forks_count }));
+
 /** Gitea and Forgejo (e.g. Codeberg) share the same API. */
 export async function fetchGitea(
   provider: "gitea" | "forgejo",
   host: string,
   username: string,
 ): Promise<AccountStats | null> {
-  const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`);
-  if (!isRecord(user) || !sameName(user.login, username)) return null;
+  const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`, giteaUserSchema);
+  if (!user || !sameName(user.login, username)) return null;
 
   const [totals, contributionsLastYear] = await Promise.all([
     sumRepos(
       LINKED_REPO_PAGES,
       50,
       (p) => `https://${host}/api/v1/users/${enc(username)}/repos?limit=50&page=${p}`,
-      (r) => ({ fork: r.fork === true, stars: r.stars_count, forks: r.forks_count }),
+      giteaRepoSchema,
     ),
     orNull(giteaContributions(host, username)),
   ]);
@@ -450,41 +532,55 @@ export async function fetchGitea(
     host,
     username,
     url: `https://${host}/${enc(username)}`,
-    name: shortText(user.full_name),
-    avatarUrl: httpsUrl(user.avatar_url),
+    name: user.full_name,
+    avatarUrl: user.avatar_url,
     ...totals,
-    followers: optionalCount(user.followers_count),
-    following: optionalCount(user.following_count),
-    createdAt: date(user.created),
+    followers: user.followers_count,
+    following: user.following_count,
+    createdAt: user.created,
     contributionsLastYear,
     contributionsAllTime: null,
   };
 }
 
+const bitbucketWorkspaceSchema = z.object({
+  slug: z.string(),
+  name: shortText,
+  created_on: date,
+  links: z
+    .object({ avatar: z.object({ href: httpsUrlSchema }) })
+    .nullable()
+    .catch(null),
+});
+
+const bitbucketPageSchema = z.object({ size: count });
+
 /** bitbucket.org workspace. Bitbucket has no stars, followers or contribution counts. */
 export async function fetchBitbucket(workspace: string): Promise<AccountStats | null> {
   const api = "https://api.bitbucket.org/2.0";
 
-  const ws = await getJson(`${api}/workspaces/${enc(workspace)}`);
-  if (!isRecord(ws) || !sameName(ws.slug, workspace)) return null;
+  const ws = await getJson(`${api}/workspaces/${enc(workspace)}`, bitbucketWorkspaceSchema);
+  if (!ws || !sameName(ws.slug, workspace)) return null;
 
   // pagelen=0 returns only the total, which anonymously counts public repositories.
-  const page = await getJson(`${api}/repositories/${enc(workspace)}?pagelen=0`);
-  const links = isRecord(ws.links) && isRecord(ws.links.avatar) ? ws.links.avatar : {};
+  const page = await getJson(
+    `${api}/repositories/${enc(workspace)}?pagelen=0`,
+    bitbucketPageSchema,
+  );
 
   return {
     provider: "bitbucket",
     host: "bitbucket.org",
     username: workspace,
     url: `https://bitbucket.org/${enc(workspace)}`,
-    name: shortText(ws.name),
-    avatarUrl: httpsUrl(links.href),
-    repos: isRecord(page) ? count(page.size) : 0,
+    name: ws.name,
+    avatarUrl: ws.links?.avatar.href ?? null,
+    repos: page?.size ?? 0,
     stars: null,
     forks: null,
     followers: null,
     following: null,
-    createdAt: date(ws.created_on),
+    createdAt: ws.created_on,
     contributionsLastYear: null,
     contributionsAllTime: null,
   };
