@@ -469,3 +469,133 @@ describe("fetchGitlab", () => {
     expect(await fetchGitlab("gitlab.com", "me")).toMatchObject({ repos: 2, stars: 3, forks: 1 });
   });
 });
+
+// Malicious or malformed JSON: thenables (the react2shell gadget), prototype keys, wrong shapes.
+describe("hostile JSON", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const account = { type: "gitlab", username: "a" };
+  const gadgetKeys = ["then", "__proto__", "constructor", "prototype", "status", "_response"];
+  // JSON.parse keeps "__proto__" as an own key, exactly as a fetched file would arrive.
+  const withKey = (base: object, key: string) =>
+    JSON.parse(JSON.stringify(base).replace(/^\{/, `{${JSON.stringify(key)}:{"x":1},`)) as unknown;
+
+  it.each(gadgetKeys)("rejects a %s key in github config", (key) => {
+    expect(() => parseGithubConfig(withKey({ accounts: [account] }, key))).toThrow("config.json");
+    expect(() => parseGithubConfig({ accounts: [withKey(account, key)] })).toThrow(
+      "config.json.accounts[0]",
+    );
+  });
+
+  it.each(gadgetKeys)("rejects a %s key in linked config", (key) => {
+    expect(() => parseLinkedConfig(withKey({ github: "ro80t" }, key))).toThrow("config.json");
+  });
+
+  it("does not pollute Object.prototype", () => {
+    const payload = JSON.parse('{"__proto__":{"polluted":true},"accounts":[]}') as unknown;
+
+    expect(() => parseGithubConfig(payload)).toThrow("config.json");
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it.each<unknown>([
+    null,
+    [],
+    "x",
+    42,
+    true,
+    {},
+    { accounts: null },
+    { accounts: {} },
+    { accounts: [null] },
+    { accounts: ["gitlab"] },
+    { accounts: [{ type: ["gitlab"], username: "a" }] },
+    { accounts: [{ type: "gitlab" }] },
+    { accounts: [{ type: "gitlab", username: 1 }] },
+    { accounts: [{ type: "gitlab", username: "" }] },
+    { accounts: [{ type: "gitlab", username: ".." }] },
+    { accounts: [{ type: "gitlab", username: "../x" }] },
+    { accounts: [{ type: "gitlab", username: "a/b" }] },
+    { accounts: [{ type: "gitlab", username: "a".repeat(256) }] },
+    { accounts: [{ type: "gitlab", host: "https://gitlab.com", username: "a" }] },
+    { accounts: [{ type: "gitlab", host: "gitlab.com.", username: "a" }] },
+    { accounts: [{ type: "gitlab", host: ["gitlab.com"], username: "a" }] },
+    { accounts: [{ type: "gitlab", host: "", username: "a" }] },
+    { $schema: 1, accounts: [] },
+  ])("rejects github config %j", (json) => {
+    expect(() => parseGithubConfig(json)).toThrow("config.json");
+  });
+
+  it.each<unknown>([
+    null,
+    [],
+    {},
+    { github: null },
+    { github: ["ro80t"] },
+    { github: "-bad" },
+    { github: "a".repeat(40) },
+    { github: "ro80t", extra: 1 },
+  ])("rejects linked config %j", (json) => {
+    expect(() => parseLinkedConfig(json)).toThrow("config.json");
+  });
+
+  it("strips then/__proto__ from upstream API responses so results are never thenable", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/workspaces/me")) {
+        return new Response(
+          '{"slug":"me","then":{"x":1},"__proto__":{"polluted":true},"constructor":{"x":1}}',
+        );
+      }
+      return new Response('{"size":1,"then":"x"}');
+    });
+
+    const stats = await fetchBitbucket("me");
+
+    expect(stats).not.toBeNull();
+    expect(Object.keys(stats!)).not.toContain("then");
+    expect(Object.keys(stats!)).not.toContain("__proto__");
+    expect(Object.getPrototypeOf(stats)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it.each(["null", "[]", '"x"', "1", '{"slug":1}', '{"slug":["me"]}', '{"then":1}'])(
+    "treats upstream JSON %s as not found",
+    async (body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body));
+      expect(await fetchBitbucket("me")).toBeNull();
+    },
+  );
+
+  it("strips then from cached profiles", async () => {
+    const profile = {
+      // oxlint-disable-next-line unicorn/no-thenable -- the gadget under test
+      then: { x: 1 },
+      username: "me",
+      accounts: [],
+      rejected: [],
+      configError: null,
+      totals: {
+        accounts: 0,
+        repos: 0,
+        stars: 0,
+        forks: 0,
+        followers: 0,
+        contributionsLastYear: 0,
+        contributionsAllTime: null,
+      },
+      fetchedAt: "2026-01-01T00:00:00Z",
+    };
+    vi.stubGlobal("caches", {
+      default: { match: async () => Response.json({ profile }), put: async () => {} },
+    });
+
+    const cached = await getProfile("me");
+
+    expect(cached?.username).toBe("me");
+    expect(Object.hasOwn(cached!, "then")).toBe(false);
+  });
+});
