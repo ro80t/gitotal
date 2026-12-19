@@ -81,8 +81,9 @@ forget.
 1. Add the type to `providerSchema` in `src/config.ts` (and a default host if there is an obvious
    one). The JSON Schema updates itself.
 2. Add a `fetch<Host>()` in `src/providers.ts` that returns `AccountStats`, and a `configUrl`
-   entry for reading `<name>/<name>/gitotal/config.json`. Use the existing helpers (`getJson`,
-   `sumRepos`, `count`, `httpsUrl`, `sameName`) so responses stay size-limited and sanitised.
+   entry for reading `<name>/<name>/gitotal/config.json`. Fetch through `getJson(url, schema)`
+   with a zod schema built from the field schemas (`count`, `optionalCount`, `shortText`, `date`,
+   `httpsUrlSchema`) and use `sumRepos`, so responses stay size-limited and validated.
 3. Wire it into `resolveLinked()` in `src/profile.ts`.
 4. Stay within the subrequest budget: a profile may make at most 50 upstream requests.
 5. Add unit tests with a mocked `fetch`, including hostile responses.
