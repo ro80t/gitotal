@@ -64,7 +64,6 @@ const date = z
   .transform((s) => s.slice(0, 40))
   .nullable()
   .catch(null);
-/** Only https URLs from upstream are rendered as links/images (blocks javascript:, data: …). */
 const httpsUrlSchema = z
   .string()
   .max(2048)
@@ -72,9 +71,19 @@ const httpsUrlSchema = z
   .nullable()
   .catch(null);
 
+/**
+ * Only https URLs from upstream are rendered as links or images, which blocks `javascript:`,
+ * `data:` and the like.
+ *
+ * @returns The URL unchanged, or null when it is not an https URL of at most 2048 characters.
+ *
+ * @example
+ * httpsUrl("https://avatars.githubusercontent.com/u/1"); // → the same string
+ * httpsUrl("javascript:alert(1)"); // → null
+ */
 export const httpsUrl = (value: unknown): string | null => httpsUrlSchema.parse(value);
 
-const sameName = (value: string, expected: string) =>
+const equalsIgnoringCase = (value: string, expected: string) =>
   value.toLowerCase() === expected.toLowerCase();
 
 /**
@@ -199,6 +208,14 @@ export function enc(value: string | number): string {
   return encodeURIComponent(s);
 }
 
+/**
+ * Where each host serves gitotal/config.json from the `<user>/<user>` repository.
+ * Path segments go through `enc()`, so they throw on "", "." and "..".
+ *
+ * @example
+ * configUrl.gitea("codeberg.org", "me");
+ * // → "https://codeberg.org/api/v1/repos/me/me/raw/gitotal/config.json"
+ */
 export const configUrl = {
   github: (user: string) =>
     `https://raw.githubusercontent.com/${enc(user)}/${enc(user)}/HEAD/gitotal/config.json`,
@@ -451,6 +468,8 @@ const gitlabUserSchema = z.object({
 });
 
 const gitlabRepoSchema = z
+  // .optional() is required: zod v4 treats a bare z.unknown() key as mandatory,
+  // and anonymous responses omit forked_from_project, which rejected every project.
   .object({ forked_from_project: z.unknown().optional(), star_count: count, forks_count: count })
   .transform((r) => ({
     fork: r.forked_from_project != null,
@@ -458,6 +477,17 @@ const gitlabRepoSchema = z
     forks: r.forks_count,
   }));
 
+/**
+ * GitLab stats (gitlab.com or a self-hosted instance). The returned user must match `username`,
+ * ignoring case.
+ *
+ * @param host - Public hostname, already validated by the config schema.
+ * @returns null when the user does not exist.
+ * @throws HttpError on non-2xx responses or cross-origin redirects.
+ *
+ * @example
+ * await fetchGitlab("gitlab.example.com", "me");
+ */
 export async function fetchGitlab(host: string, username: string): Promise<AccountStats | null> {
   const users = await getJson(
     `https://${host}/api/v4/users?username=${enc(username)}`,
@@ -465,7 +495,7 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
   );
   const user = users
     ?.map((u) => gitlabUserSchema.safeParse(u).data)
-    .find((u) => u && sameName(u.username, username));
+    .find((u) => u && equalsIgnoringCase(u.username, username));
   if (!user) return null;
 
   // ponytail: anonymous GitLab responses omit forked_from_project, so forks count as originals here.
@@ -515,7 +545,7 @@ export async function fetchGitea(
   username: string,
 ): Promise<AccountStats | null> {
   const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`, giteaUserSchema);
-  if (!user || !sameName(user.login, username)) return null;
+  if (!user || !equalsIgnoringCase(user.login, username)) return null;
 
   const [totals, contributionsLastYear] = await Promise.all([
     sumRepos(
@@ -560,7 +590,7 @@ export async function fetchBitbucket(workspace: string): Promise<AccountStats | 
   const api = "https://api.bitbucket.org/2.0";
 
   const ws = await getJson(`${api}/workspaces/${enc(workspace)}`, bitbucketWorkspaceSchema);
-  if (!ws || !sameName(ws.slug, workspace)) return null;
+  if (!ws || !equalsIgnoringCase(ws.slug, workspace)) return null;
 
   // pagelen=0 returns only the total, which anonymously counts public repositories.
   const page = await getJson(

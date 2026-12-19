@@ -10,7 +10,15 @@ export type LoadResult =
 const isGithubRateLimit = (e: unknown) =>
   e instanceof HttpError && e.host === "api.github.com" && (e.status === 403 || e.status === 429);
 
-/** Shared by the page loader and the JSON API. GITHUB_TOKEN is optional. */
+/**
+ * Loads a profile for the page loader and the JSON API, mapping failures to HTTP statuses:
+ * 400 invalid username, 404 unknown GitHub user, 503 GitHub rate limit, 502 any other upstream
+ * error. Never throws. GITHUB_TOKEN is optional.
+ *
+ * @example
+ * const result = await loadProfile("ro80t");
+ * if (result.status === 200) render(result.profile);
+ */
 export async function loadProfile(username: string): Promise<LoadResult> {
   if (!isGithubLogin(username)) return { status: 400, error: "Invalid GitHub username" };
 

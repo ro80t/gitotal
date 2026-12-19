@@ -116,6 +116,18 @@ function parse<T>(schema: z.ZodType<T>, json: unknown): T {
   throw new Error(`config.json${path.join("")}: ${issue.message}`);
 }
 
+/**
+ * Validates the GitHub-side config, fills in default hosts and drops duplicate accounts
+ * (compared case-insensitively).
+ *
+ * @param json - The parsed contents of github.com/<user>/<user>/gitotal/config.json.
+ * @returns The linked accounts to verify, hosts lower-cased.
+ * @throws Error whose message starts with "config.json" and names the offending path.
+ *
+ * @example
+ * parseGithubConfig({ accounts: [{ type: "gitlab", username: "me" }] });
+ * // → { accounts: [{ type: "gitlab", host: "gitlab.com", username: "me" }] }
+ */
 export function parseGithubConfig(json: unknown): { accounts: LinkedAccountRef[] } {
   const seen = new Set<string>();
   const accounts: LinkedAccountRef[] = [];
@@ -135,6 +147,14 @@ export function parseGithubConfig(json: unknown): { accounts: LinkedAccountRef[]
   return { accounts };
 }
 
+/**
+ * Validates the config on a linked account, which names the GitHub user allowed to list it.
+ *
+ * @throws Error whose message starts with "config.json" and names the offending path.
+ *
+ * @example
+ * parseLinkedConfig({ github: "ro80t" }); // → { github: "ro80t" }
+ */
 export const parseLinkedConfig = (json: unknown): LinkedConfig => parse(linkedConfigSchema, json);
 
 /** A linked account counts only if its own config names this GitHub user back. */
