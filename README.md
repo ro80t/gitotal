@@ -62,6 +62,7 @@ redirects there. GitHub stats show up automatically. To add other hosts:
   "$schema": "https://gitotal.com/schema/github.json",
   "accounts": [
     { "type": "gitlab", "username": "you" },
+    { "type": "gitlab", "host": "gitlab.example.com", "username": "you" },
     { "type": "forgejo", "host": "codeberg.org", "username": "you" },
     { "type": "gitea", "host": "git.example.com", "username": "you" }
   ]
