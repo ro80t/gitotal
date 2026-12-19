@@ -1,8 +1,25 @@
 {
   "version": 1,
-  "source": {},
-  "resolved": {
-    "compatibility_date": "2026-03-24"
+  "source": {
+    "routes": [
+      {
+        "pattern": "gitotal.com",
+        "custom_domain": true
+      }
+    ],
+    "workers_dev": true,
+    "preview_urls": true
   },
-  "text": "{\n  \"compatibility_date\": \"2026-03-24\"\n}\n"
+  "resolved": {
+    "compatibility_date": "2026-03-24",
+    "routes": [
+      {
+        "pattern": "gitotal.com",
+        "custom_domain": true
+      }
+    ],
+    "workers_dev": true,
+    "preview_urls": true
+  },
+  "text": "{\n  \"compatibility_date\": \"2026-03-24\",\n  \"routes\": [\n    {\n      \"pattern\": \"gitotal.com\",\n      \"custom_domain\": true\n    }\n  ],\n  \"workers_dev\": true,\n  \"preview_urls\": true\n}\n"
 }

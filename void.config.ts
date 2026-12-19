@@ -1,6 +1,12 @@
 import { defineConfig } from "void/config";
 
 export default defineConfig({
+  // Mirrors the dashboard settings so Void can republish without dropping traffic.
+  cloudflare: {
+    routes: [{ pattern: "gitotal.com", custom_domain: true }],
+    workers_dev: true,
+    preview_urls: true,
+  },
   head: {
     title: "gitotal — all your Git stats in one place",
     titleTemplate: "%s | gitotal",
