@@ -18,7 +18,9 @@ export interface AccountStats {
 }
 
 const USER_AGENT = "gitotal (+https://gitotal.com)";
-// ponytail: repo pages are capped to stay inside the subrequest budget; stars of repos past the cap are not counted.
+
+// ponytail: repo pages are capped to stay inside the subrequest budget;
+// stars of repos past the cap are not counted.
 const GITHUB_REPO_PAGES = 3;
 const LINKED_REPO_PAGES = 2;
 
@@ -31,6 +33,7 @@ async function request(
     redirect: "follow",
     signal: AbortSignal.timeout(8000),
   });
+
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${new URL(url).host} responded with ${res.status}`);
   return res;
@@ -45,7 +48,9 @@ async function getJson<T>(url: string, headers?: Record<string, string>): Promis
 export async function fetchConfigFile(url: string): Promise<unknown> {
   const res = await request(url);
   if (!res) return null;
+
   const text = await res.text();
+
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -60,6 +65,7 @@ export async function fetchConfigFile(url: string): Promise<unknown> {
  */
 export function enc(value: string | number): string {
   const s = String(value);
+
   if (s === "" || s === "." || s === "..") throw new Error(`invalid path segment "${s}"`);
   return encodeURIComponent(s);
 }
@@ -67,6 +73,7 @@ export function enc(value: string | number): string {
 /** Only https URLs from upstream are rendered as links/images (blocks javascript:, data: …). */
 export function httpsUrl(value: unknown): string | null {
   if (typeof value !== "string" || !URL.canParse(value)) return null;
+
   return new URL(value).protocol === "https:" ? value : null;
 }
 
@@ -74,7 +81,8 @@ export const configUrl = {
   github: (user: string) =>
     `https://raw.githubusercontent.com/${enc(user)}/${enc(user)}/HEAD/gitotal/config.json`,
   gitlab: (host: string, user: string) =>
-    `https://${host}/api/v4/projects/${encodeURIComponent(`${enc(user)}/${enc(user)}`)}/repository/files/gitotal%2Fconfig.json/raw`,
+    `https://${host}/api/v4/projects/${encodeURIComponent(`${enc(user)}/${enc(user)}`)}` +
+    "/repository/files/gitotal%2Fconfig.json/raw",
   gitea: (host: string, user: string) =>
     `https://${host}/api/v1/repos/${enc(user)}/${enc(user)}/raw/gitotal/config.json`,
 };
@@ -87,12 +95,15 @@ async function sumPages<R>(
   headers?: Record<string, string>,
 ): Promise<number> {
   let count = 0;
+
   for (let page = 1; page <= pages; page++) {
     const repos = (await getJson<R[]>(url(page), headers)) ?? [];
     repos.forEach(add);
     count += repos.length;
+
     if (repos.length < pageSize) break;
   }
+
   return count;
 }
 
@@ -105,6 +116,7 @@ interface GithubUser {
   following: number;
   created_at: string;
 }
+
 interface GithubRepo {
   fork: boolean;
   stargazers_count: number;
@@ -114,10 +126,13 @@ interface GithubRepo {
 export async function fetchGithub(username: string, token?: string): Promise<AccountStats | null> {
   const headers: Record<string, string> = { "x-github-api-version": "2022-11-28" };
   if (token) headers.authorization = `Bearer ${token}`;
+
   const user = await getJson<GithubUser>(`https://api.github.com/users/${enc(username)}`, headers);
   if (!user) return null;
+
   let stars = 0;
   let forks = 0;
+
   await sumPages<GithubRepo>(
     GITHUB_REPO_PAGES,
     100,
@@ -130,6 +145,7 @@ export async function fetchGithub(username: string, token?: string): Promise<Acc
     },
     headers,
   );
+
   return {
     provider: "github",
     host: "github.com",
@@ -152,6 +168,7 @@ interface GitlabUser {
   name: string;
   avatar_url: string | null;
 }
+
 interface GitlabProject {
   star_count: number;
   forks_count: number;
@@ -162,8 +179,10 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
   const [user] =
     (await getJson<GitlabUser[]>(`https://${host}/api/v4/users?username=${enc(username)}`)) ?? [];
   if (!user) return null;
+
   let stars = 0;
   let forks = 0;
+
   const repos = await sumPages<GitlabProject>(
     LINKED_REPO_PAGES,
     100,
@@ -174,6 +193,7 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
       forks += r.forks_count;
     },
   );
+
   return {
     provider: "gitlab",
     host,
@@ -198,6 +218,7 @@ interface GiteaUser {
   following_count: number;
   created: string;
 }
+
 interface GiteaRepo {
   fork: boolean;
   stars_count: number;
@@ -212,8 +233,10 @@ export async function fetchGitea(
 ): Promise<AccountStats | null> {
   const user = await getJson<GiteaUser>(`https://${host}/api/v1/users/${enc(username)}`);
   if (!user) return null;
+
   let stars = 0;
   let forks = 0;
+
   const repos = await sumPages<GiteaRepo>(
     LINKED_REPO_PAGES,
     50,
@@ -224,6 +247,7 @@ export async function fetchGitea(
       forks += r.forks_count;
     },
   );
+
   return {
     provider,
     host,

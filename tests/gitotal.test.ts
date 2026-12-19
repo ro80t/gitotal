@@ -111,6 +111,7 @@ describe("buildProfile", () => {
         { fork: false, stargazers_count: 10, forks_count: 2 },
         { fork: true, stargazers_count: 99, forks_count: 99 },
       ]),
+
     "https://raw.githubusercontent.com/ro80t/ro80t/HEAD/gitotal/config.json": () =>
       json({
         accounts: [
@@ -119,10 +120,12 @@ describe("buildProfile", () => {
           { type: "gitlab", username: "noconfig" },
         ],
       }),
+
     "https://codeberg.org/api/v1/repos/mine/mine/raw/gitotal/config.json": () =>
       json({ github: "RO80T" }),
     "https://codeberg.org/api/v1/repos/notmine/notmine/raw/gitotal/config.json": () =>
       json({ github: "someone-else" }),
+
     "https://codeberg.org/api/v1/users/mine": () =>
       json({
         login: "mine",
