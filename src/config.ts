@@ -4,7 +4,8 @@ import { z } from "zod";
 import { GITHUB_LOGIN } from "./redirect";
 import { SITE_URL } from "./site";
 
-// ponytail: cap keeps one request under the Workers free-plan limit of 50 subrequests.
+// ponytail: cap keeps one request under the Workers free-plan limit of 50 subrequests:
+// GitHub needs up to 7, each linked account up to 5 (config, user, 2 repo pages, contributions).
 export const MAX_ACCOUNTS = 8;
 
 const providerSchema = z.enum(["gitlab", "gitea", "forgejo"], {

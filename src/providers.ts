@@ -15,6 +15,10 @@ export interface AccountStats {
   followers: number | null;
   following: number | null;
   createdAt: string | null;
+  /** Contributions in the last 365 days, as the host counts them; null when unavailable. */
+  contributionsLastYear: number | null;
+  /** All-time contributions; only GitHub with a token exposes this. */
+  contributionsAllTime: number | null;
 }
 
 /** A non-2xx, non-404 upstream response, or a redirect gitotal refused to follow. */
@@ -32,6 +36,8 @@ const TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_CONFIG_BYTES = 64 * 1024;
+const MAX_HTML_BYTES = 1024 * 1024;
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 // ponytail: repo pages are capped to stay inside the subrequest budget;
 // stars of repos past the cap are not counted.
@@ -65,11 +71,14 @@ const sameName = (value: unknown, expected: string): value is string =>
 async function request(
   url: string,
   headers: Record<string, string> = {},
+  body?: string,
 ): Promise<Response | null> {
   let target = new URL(url);
 
   for (let hop = 0; ; hop++) {
     const res = await fetch(target, {
+      method: body === undefined ? "GET" : "POST",
+      body,
       headers: { "user-agent": USER_AGENT, accept: "application/json", ...headers },
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -125,8 +134,9 @@ async function getJson(
   url: string,
   headers?: Record<string, string>,
   maxBytes = MAX_JSON_BYTES,
+  body?: string,
 ): Promise<unknown> {
-  const res = await request(url, headers);
+  const res = await request(url, headers, body);
   if (!res) return null;
 
   const text = await readText(res, maxBytes);
@@ -222,6 +232,109 @@ async function sumRepos(
   return totals;
 }
 
+/** Contribution lookups are best-effort: a failure leaves the numbers null instead of hiding the account. */
+const orNull = <T>(promise: Promise<T>): Promise<T | null> => promise.catch(() => null);
+
+interface Contributions {
+  lastYear: number | null;
+  allTime: number | null;
+}
+
+/**
+ * One GraphQL request: the last-year calendar plus one aliased collection per calendar year since
+ * the account was created, summed into an all-time total. GraphQL always needs a token.
+ */
+async function githubContributionsGraphql(
+  login: string,
+  createdAt: string | null,
+  headers: Record<string, string>,
+): Promise<Contributions> {
+  const firstYear = createdAt ? new Date(createdAt).getUTCFullYear() : new Date().getUTCFullYear();
+  const years: number[] = [];
+  for (let y = firstYear; y <= new Date().getUTCFullYear(); y++) years.push(y);
+
+  const perYear = years
+    .map(
+      (y) =>
+        `y${y}: contributionsCollection(from: "${y}-01-01T00:00:00Z", to: "${y}-12-31T23:59:59Z") ` +
+        "{ contributionCalendar { totalContributions } }",
+    )
+    .join("\n");
+  const query =
+    "query($login: String!) { user(login: $login) { " +
+    `lastYear: contributionsCollection { contributionCalendar { totalContributions } }\n${perYear} } }`;
+
+  const json = await getJson(
+    "https://api.github.com/graphql",
+    { ...headers, "content-type": "application/json" },
+    MAX_JSON_BYTES,
+    JSON.stringify({ query, variables: { login } }),
+  );
+
+  const user =
+    isRecord(json) && isRecord(json.data) && isRecord(json.data.user) ? json.data.user : {};
+  const total = (key: string) => {
+    const collection = user[key];
+    if (!isRecord(collection) || !isRecord(collection.contributionCalendar)) return null;
+    return optionalCount(collection.contributionCalendar.totalContributions);
+  };
+
+  const yearly = years.map((y) => total(`y${y}`));
+  return {
+    lastYear: total("lastYear"),
+    allTime: yearly.every((n) => n !== null) ? yearly.reduce((a, n) => a + (n ?? 0), 0) : null,
+  };
+}
+
+/** Without a token: the public contribution graph states "N contributions in the last year". */
+async function githubContributionsPage(login: string): Promise<Contributions> {
+  const res = await request(`https://github.com/users/${enc(login)}/contributions`, {
+    accept: "text/html",
+  });
+  const html = res ? await readText(res, MAX_HTML_BYTES) : "";
+  const match = /([\d,]+)\s+contributions?\s+in the last year/.exec(html);
+
+  return { lastYear: match ? Number(match[1]!.replaceAll(",", "")) : null, allTime: null };
+}
+
+async function githubContributions(
+  login: string,
+  createdAt: string | null,
+  headers: Record<string, string>,
+): Promise<Contributions> {
+  if (headers.authorization) {
+    const viaGraphql = await orNull(githubContributionsGraphql(login, createdAt, headers));
+    if (viaGraphql?.lastYear != null) return viaGraphql;
+  }
+  return (await orNull(githubContributionsPage(login))) ?? { lastYear: null, allTime: null };
+}
+
+/** Sums `entries` whose time falls within the last 365 days. */
+function sumLastYear(entries: Iterable<[time: number, count: unknown]>): number {
+  const since = Date.now() - YEAR_MS;
+  let total = 0;
+  for (const [time, n] of entries) if (time >= since) total += count(n);
+  return total;
+}
+
+/** GitLab's public profile calendar: { "YYYY-MM-DD": count } for the past year. */
+async function gitlabContributions(host: string, username: string): Promise<number | null> {
+  const calendar = await getJson(`https://${host}/users/${enc(username)}/calendar.json`);
+  if (!isRecord(calendar)) return null;
+
+  return sumLastYear(Object.entries(calendar).map(([day, n]) => [Date.parse(day), n]));
+}
+
+/** Gitea/Forgejo heatmap: [{ timestamp (seconds), contributions }]. */
+async function giteaContributions(host: string, username: string): Promise<number | null> {
+  const heatmap = await getJson(`https://${host}/api/v1/users/${enc(username)}/heatmap`);
+  if (!Array.isArray(heatmap)) return null;
+
+  return sumLastYear(
+    heatmap.filter(isRecord).map((e) => [count(e.timestamp) * 1000, e.contributions]),
+  );
+}
+
 /** GitHub stats; works with or without a token, and falls back to anonymous if the token is rejected. */
 export async function fetchGithub(username: string, token?: string): Promise<AccountStats | null> {
   try {
@@ -243,13 +356,18 @@ async function fetchGithubAs(username: string, token?: string): Promise<AccountS
   if (!isRecord(user) || typeof user.login !== "string") return null;
   const login = user.login;
 
-  const { stars, forks } = await sumRepos(
-    GITHUB_REPO_PAGES,
-    100,
-    (p) => `https://api.github.com/users/${enc(login)}/repos?type=owner&per_page=100&page=${p}`,
-    (r) => ({ fork: r.fork === true, stars: r.stargazers_count, forks: r.forks_count }),
-    headers,
-  );
+  const createdAt = date(user.created_at);
+
+  const [{ stars, forks }, contributions] = await Promise.all([
+    sumRepos(
+      GITHUB_REPO_PAGES,
+      100,
+      (p) => `https://api.github.com/users/${enc(login)}/repos?type=owner&per_page=100&page=${p}`,
+      (r) => ({ fork: r.fork === true, stars: r.stargazers_count, forks: r.forks_count }),
+      headers,
+    ),
+    githubContributions(login, createdAt, headers),
+  ]);
 
   return {
     provider: "github",
@@ -263,7 +381,9 @@ async function fetchGithubAs(username: string, token?: string): Promise<AccountS
     forks,
     followers: optionalCount(user.followers),
     following: optionalCount(user.following),
-    createdAt: date(user.created_at),
+    createdAt,
+    contributionsLastYear: contributions.lastYear,
+    contributionsAllTime: contributions.allTime,
   };
 }
 
@@ -275,12 +395,16 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
   if (!user || !Number.isSafeInteger(user.id)) return null;
 
   // ponytail: anonymous GitLab responses omit forked_from_project, so forks count as originals here.
-  const totals = await sumRepos(
-    LINKED_REPO_PAGES,
-    100,
-    (p) => `https://${host}/api/v4/users/${enc(user.id as number)}/projects?per_page=100&page=${p}`,
-    (r) => ({ fork: r.forked_from_project != null, stars: r.star_count, forks: r.forks_count }),
-  );
+  const [totals, contributionsLastYear] = await Promise.all([
+    sumRepos(
+      LINKED_REPO_PAGES,
+      100,
+      (p) =>
+        `https://${host}/api/v4/users/${enc(user.id as number)}/projects?per_page=100&page=${p}`,
+      (r) => ({ fork: r.forked_from_project != null, stars: r.star_count, forks: r.forks_count }),
+    ),
+    orNull(gitlabContributions(host, username)),
+  ]);
 
   return {
     provider: "gitlab",
@@ -293,6 +417,8 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
     followers: null,
     following: null,
     createdAt: null,
+    contributionsLastYear,
+    contributionsAllTime: null,
   };
 }
 
@@ -305,12 +431,15 @@ export async function fetchGitea(
   const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`);
   if (!isRecord(user) || !sameName(user.login, username)) return null;
 
-  const totals = await sumRepos(
-    LINKED_REPO_PAGES,
-    50,
-    (p) => `https://${host}/api/v1/users/${enc(username)}/repos?limit=50&page=${p}`,
-    (r) => ({ fork: r.fork === true, stars: r.stars_count, forks: r.forks_count }),
-  );
+  const [totals, contributionsLastYear] = await Promise.all([
+    sumRepos(
+      LINKED_REPO_PAGES,
+      50,
+      (p) => `https://${host}/api/v1/users/${enc(username)}/repos?limit=50&page=${p}`,
+      (r) => ({ fork: r.fork === true, stars: r.stars_count, forks: r.forks_count }),
+    ),
+    orNull(giteaContributions(host, username)),
+  ]);
 
   return {
     provider,
@@ -323,5 +452,7 @@ export async function fetchGitea(
     followers: optionalCount(user.followers_count),
     following: optionalCount(user.following_count),
     createdAt: date(user.created),
+    contributionsLastYear,
+    contributionsAllTime: null,
   };
 }

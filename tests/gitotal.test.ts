@@ -164,7 +164,13 @@ describe("buildProfile", () => {
       "forgejo:mine",
     ]);
     expect(profile?.rejected.map((r) => r.username)).toEqual(["notmine", "noconfig"]);
-    expect(profile?.totals).toEqual({ accounts: 2, repos: 3, stars: 14, forks: 3, followers: 8 });
+    expect(profile?.totals).toMatchObject({
+      accounts: 2,
+      repos: 3,
+      stars: 14,
+      forks: 3,
+      followers: 8,
+    });
     expect(profile?.configError).toBeNull();
   });
 
@@ -270,15 +276,18 @@ describe("GITHUB_TOKEN", () => {
     expect(auth.every((a) => a === null)).toBe(true);
   });
 
-  it("sends the token when set", async () => {
-    const auth: (string | null)[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-      auth.push(new Headers(init?.headers).get("authorization"));
-      return Response.json(auth.length === 1 ? githubUser : []);
+  it("sends the token to api.github.com and nowhere else", async () => {
+    const sent: { host: string; auth: string | null }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      sent.push({ host: url.host, auth: new Headers(init?.headers).get("authorization") });
+      return Response.json(url.pathname === "/users/ro80t" ? githubUser : []);
     });
 
     await fetchGithub("ro80t", "secret");
-    expect(auth.every((a) => a === "Bearer secret")).toBe(true);
+    for (const { host, auth } of sent) {
+      expect(auth).toBe(host === "api.github.com" ? "Bearer secret" : null);
+    }
   });
 
   it("falls back to anonymous access when the token is rejected", async () => {
@@ -290,5 +299,85 @@ describe("GITHUB_TOKEN", () => {
     });
 
     expect((await fetchGithub("ro80t", "revoked"))?.username).toBe("ro80t");
+  });
+});
+
+describe("contributions", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const day = (offsetDays: number) => new Date(Date.now() - offsetDays * 86_400_000);
+
+  it("sums GitHub's yearly GraphQL totals when a token is set", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/graphql")) {
+        const calendar = (n: number) => ({ contributionCalendar: { totalContributions: n } });
+        const year = new Date().getUTCFullYear();
+        return Response.json({
+          data: {
+            user: {
+              lastYear: calendar(40),
+              [`y${year - 1}`]: calendar(30),
+              [`y${year}`]: calendar(20),
+            },
+          },
+        });
+      }
+      const created = `${new Date().getUTCFullYear() - 1}-06-01T00:00:00Z`;
+      return Response.json(
+        url.endsWith("/users/ro80t") ? { login: "ro80t", created_at: created } : [],
+      );
+    });
+
+    const stats = await fetchGithub("ro80t", "secret");
+    expect(stats?.contributionsLastYear).toBe(40);
+    expect(stats?.contributionsAllTime).toBe(50);
+  });
+
+  it("reads the public contribution graph without a token", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/contributions")) {
+        return new Response("<h2>\n  4,516\n  contributions\n    in the last year\n</h2>");
+      }
+      return Response.json(url.endsWith("/users/ro80t") ? { login: "ro80t" } : []);
+    });
+
+    const stats = await fetchGithub("ro80t");
+    expect(stats?.contributionsLastYear).toBe(4516);
+    expect(stats?.contributionsAllTime).toBeNull();
+  });
+
+  it("counts only the last year from Gitea heatmaps and GitLab calendars", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/heatmap")) {
+        return Response.json([
+          { timestamp: Math.floor(day(10).getTime() / 1000), contributions: 3 },
+          { timestamp: Math.floor(day(400).getTime() / 1000), contributions: 99 },
+        ]);
+      }
+      if (url.endsWith("/calendar.json")) {
+        return Response.json({ [day(5).toISOString().slice(0, 10)]: 2, "2000-01-01": 99 });
+      }
+      if (url.includes("/api/v4/users?")) return Response.json([{ id: 1, username: "me" }]);
+      if (url.endsWith("/api/v1/users/me")) return Response.json({ login: "me" });
+      return Response.json([]);
+    });
+
+    expect((await fetchGitea("forgejo", "codeberg.org", "me"))?.contributionsLastYear).toBe(3);
+    expect((await fetchGitlab("gitlab.com", "me"))?.contributionsLastYear).toBe(2);
+  });
+
+  it("keeps the account when the contribution lookup fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/heatmap")) return new Response("boom", { status: 500 });
+      return Response.json(url.endsWith("/api/v1/users/me") ? { login: "me" } : []);
+    });
+
+    const stats = await fetchGitea("gitea", "gitea.com", "me");
+    expect(stats?.username).toBe("me");
+    expect(stats?.contributionsLastYear).toBeNull();
   });
 });

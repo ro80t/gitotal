@@ -24,7 +24,17 @@ export interface Profile {
   accounts: AccountStats[];
   rejected: RejectedAccount[];
   configError: string | null;
-  totals: { accounts: number; repos: number; stars: number; forks: number; followers: number };
+  totals: {
+    accounts: number;
+    repos: number;
+    stars: number;
+    forks: number;
+    followers: number;
+    /** Sum over accounts whose host exposes it. */
+    contributionsLastYear: number;
+    /** GitHub only (needs GITHUB_TOKEN); other hosts expose no all-time count. */
+    contributionsAllTime: number | null;
+  };
   fetchedAt: string;
 }
 
@@ -99,6 +109,8 @@ export async function buildProfile(
       stars: sum((a) => a.stars),
       forks: sum((a) => a.forks),
       followers: sum((a) => a.followers),
+      contributionsLastYear: sum((a) => a.contributionsLastYear),
+      contributionsAllTime: github.contributionsAllTime,
     },
     fetchedAt: new Date().toISOString(),
   };

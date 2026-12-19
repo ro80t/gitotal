@@ -42,6 +42,8 @@ including self-hosted instances — added up on a single, shareable page.
   so nobody can claim accounts that aren't theirs.
 - **No sign-up, no database** — configuration lives in your own repositories as two small JSON
   files with published [JSON Schemas](https://gitotal.com/schema/github.json).
+- **Contributions too** — last-year contributions from every host, plus all-time GitHub
+  contributions when a `GITHUB_TOKEN` is configured.
 - **Edge-fast and nearly free to run** — Cloudflare Workers plus the Cache API; no D1, no KV.
 - **Open JSON API** — the same data at `/api/u/<username>`, CORS-enabled.
 - **Private by default** — no cookies, no analytics, strict CSP. See the
@@ -128,7 +130,15 @@ curl https://gitotal.com/api/u/<github-username>
   ],
   "rejected": [{ "type": "gitlab", "host": "gitlab.com", "username": "bob", "reason": "…" }],
   "configError": null,
-  "totals": { "accounts": 1, "repos": 42, "stars": 1280, "forks": 77, "followers": 300 },
+  "totals": {
+    "accounts": 1,
+    "repos": 42,
+    "stars": 1280,
+    "forks": 77,
+    "followers": 300,
+    "contributionsLastYear": 4516, // sum of every host's last-365-days count
+    "contributionsAllTime": 9348, // GitHub only; null without GITHUB_TOKEN
+  },
   "fetchedAt": "2026-01-01T00:00:00.000Z",
 }
 ```
@@ -165,7 +175,8 @@ bun run dev            # http://localhost:5173
 
 `GITHUB_TOKEN` is optional. Without it GitHub allows 60 API requests per hour; any token with no
 scopes raises that to 5,000. Put it in `.env` locally, or `bunx void secret put GITHUB_TOKEN` in
-production. A revoked token falls back to anonymous access automatically.
+production. A token also enables all-time GitHub contributions (GraphQL requires one). A revoked
+token falls back to anonymous access automatically.
 
 ### Project structure
 

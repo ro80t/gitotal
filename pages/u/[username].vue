@@ -39,6 +39,14 @@ const LABELS: Record<string, string> = {
       <div><strong>{{ fmt(profile.totals.stars) }}</strong><span>stars</span></div>
       <div><strong>{{ fmt(profile.totals.forks) }}</strong><span>forks</span></div>
       <div><strong>{{ fmt(profile.totals.followers) }}</strong><span>followers</span></div>
+      <div>
+        <strong>{{ fmt(profile.totals.contributionsLastYear) }}</strong
+        ><span>contributions in the last year</span>
+      </div>
+      <div v-if="profile.totals.contributionsAllTime !== null">
+        <strong>{{ fmt(profile.totals.contributionsAllTime) }}</strong
+        ><span>all-time contributions on GitHub</span>
+      </div>
     </section>
 
     <section>
@@ -52,6 +60,7 @@ const LABELS: Record<string, string> = {
               <th scope="col">Stars</th>
               <th scope="col">Forks</th>
               <th scope="col">Followers</th>
+              <th scope="col">Contrib. (1y)</th>
               <th scope="col">Since</th>
             </tr>
           </thead>
@@ -65,13 +74,15 @@ const LABELS: Record<string, string> = {
               <td>{{ fmt(a.stars) }}</td>
               <td>{{ fmt(a.forks) }}</td>
               <td>{{ fmt(a.followers) }}</td>
+              <td>{{ fmt(a.contributionsLastYear) }}</td>
               <td>{{ a.createdAt ? a.createdAt.slice(0, 4) : "—" }}</td>
             </tr>
           </tbody>
         </table>
       </div>
       <p class="muted small">
-        Stars and forks count original (non-fork) public repositories. Updated
+        Stars and forks count original (non-fork) public repositories. Contributions are each host's
+        own count for the last 365 days; all-time is GitHub only. Updated
         {{ new Date(profile.fetchedAt).toUTCString() }}.
       </p>
     </section>
