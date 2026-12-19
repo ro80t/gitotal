@@ -7,6 +7,9 @@ export default defineConfig({
   singleQuote: false,
   printWidth: 100,
   ignorePatterns: [
+    ".agents/**",
+    ".claude/**",
+    "skills-lock.json",
     ".void/**",
     ".cloudflare/**",
     "dist/**",
