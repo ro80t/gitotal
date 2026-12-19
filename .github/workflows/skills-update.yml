@@ -1,0 +1,83 @@
+name: Scheduled Skills Update
+
+# Keeps skills installed with `bunx skills` (skills-lock.json, .agents/skills/, .claude/skills/)
+# in sync with upstream. Dependabot does not know about them. Opens a PR only when
+# `bunx skills update` actually changed something.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1" # every Monday 04:00 UTC
+  workflow_dispatch:
+
+concurrency: ${{ github.workflow }}
+
+jobs:
+  skills-update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup git identity
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install deps
+        run: bun ci
+
+      - name: Check for an already-open update PR
+        id: existing-pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          existing=$(gh pr list --state open --limit 1000 --json headRefName,url \
+            --jq '[.[] | select(.headRefName | startswith("chore/skills-update-"))][0].url // ""')
+          echo "url=$existing" >> "$GITHUB_OUTPUT"
+
+      - name: Run bunx skills update
+        if: steps.existing-pr.outputs.url == ''
+        run: bunx skills update -y
+
+      - name: Commit and open a PR if anything changed
+        if: steps.existing-pr.outputs.url == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No skill changes -- nothing to do."
+            exit 0
+          fi
+
+          branch="chore/skills-update-${RUN_ID}"
+          git checkout -b "$branch"
+          git add skills-lock.json .agents .claude/skills
+          git commit -m "chore(skills): scheduled update via bunx skills"
+          git push -u origin "$branch"
+
+          gh pr create --base main --head "$branch" \
+            --title "chore(skills): scheduled update" \
+            --body "Automated \`bunx skills update\` run. Review the upstream changes before merging."
+
+      - name: Report skipped run
+        if: steps.existing-pr.outputs.url != ''
+        env:
+          EXISTING_PR: ${{ steps.existing-pr.outputs.url }}
+        run: |
+          echo "Skipping -- an update PR is already open: $EXISTING_PR"
