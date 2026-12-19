@@ -1,0 +1,117 @@
+// The two gitotal/config.json formats. These zod schemas validate configs at runtime and
+// generate the JSON Schemas published at /schema/github.json and /schema/linked.json.
+import { z } from "zod";
+import { GITHUB_LOGIN } from "./redirect";
+import { SITE_URL } from "./site";
+
+// ponytail: cap keeps one request under the Workers free-plan limit of 50 subrequests.
+export const MAX_ACCOUNTS = 8;
+
+const providerSchema = z.enum(["gitlab", "gitea", "forgejo"], {
+  error: 'type must be "gitlab", "gitea" or "forgejo"',
+});
+export type LinkedProvider = z.infer<typeof providerSchema>;
+
+export const DEFAULT_HOSTS: Record<LinkedProvider, string> = {
+  gitlab: "gitlab.com",
+  gitea: "gitea.com",
+  forgejo: "codeberg.org",
+};
+
+// Public DNS names only: at least one dot, no IP literals, no ports, no credentials.
+const HOST = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/;
+
+const $schema = z.string().optional();
+
+export const githubConfigSchema = z
+  .strictObject({
+    $schema,
+    accounts: z
+      .array(
+        z.strictObject({
+          type: providerSchema.describe(
+            "API flavour of the host. Forgejo (e.g. Codeberg) uses the Gitea API.",
+          ),
+          host: z
+            .string()
+            .regex(HOST, { error: 'host must be a public hostname such as "gitlab.com"' })
+            .optional()
+            .describe(
+              "Hostname without scheme. Defaults: gitlab → gitlab.com, gitea → gitea.com, forgejo → codeberg.org.",
+            ),
+          username: z
+            .string()
+            .regex(USERNAME, { error: "username is invalid" })
+            .describe(
+              "Username on that host. The repository <username>/<username> must contain gitotal/config.json.",
+            ),
+        }),
+      )
+      .max(MAX_ACCOUNTS, { error: `at most ${MAX_ACCOUNTS} accounts are supported` }),
+  })
+  .meta({
+    title: "gitotal GitHub config",
+    description: `gitotal/config.json in github.com/<user>/<user>. Lists the other Git hosting accounts to add to the gitotal profile. Each listed account must confirm the link with ${SITE_URL}/schema/linked.json.`,
+  });
+
+export const linkedConfigSchema = z
+  .strictObject({
+    $schema,
+    github: z
+      .string({ error: 'config.json must have a "github" username' })
+      .regex(GITHUB_LOGIN, { error: "github must be a GitHub username" })
+      .describe("GitHub username allowed to list this account (case-insensitive)."),
+  })
+  .meta({
+    title: "gitotal linked account config",
+    description:
+      "gitotal/config.json in <user>/<user> on GitLab, Gitea or Forgejo. Allows the named GitHub user to show this account on gitotal.",
+  });
+
+export interface LinkedAccountRef {
+  type: LinkedProvider;
+  host: string;
+  username: string;
+}
+export type LinkedConfig = z.infer<typeof linkedConfigSchema>;
+
+/** Published JSON Schemas, keyed by file name under /schema/. */
+export const jsonSchemas: Record<string, unknown> = Object.fromEntries(
+  Object.entries({ github: githubConfigSchema, linked: linkedConfigSchema }).map(
+    ([name, schema]) => [
+      name,
+      { $id: `${SITE_URL}/schema/${name}.json`, ...z.toJSONSchema(schema, { io: "input" }) },
+    ],
+  ),
+);
+
+function parse<T>(schema: z.ZodType<T>, json: unknown): T {
+  const result = schema.safeParse(json);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0]!;
+  const path = issue.path.map((p) => (typeof p === "number" ? `[${p}]` : `.${String(p)}`));
+  throw new Error(`config.json${path.join("")}: ${issue.message}`);
+}
+
+export function parseGithubConfig(json: unknown): { accounts: LinkedAccountRef[] } {
+  const seen = new Set<string>();
+  const accounts: LinkedAccountRef[] = [];
+  for (const a of parse(githubConfigSchema, json).accounts) {
+    const ref = {
+      type: a.type,
+      host: (a.host ?? DEFAULT_HOSTS[a.type]).toLowerCase(),
+      username: a.username,
+    };
+    const key = `${ref.type}:${ref.host}:${ref.username.toLowerCase()}`;
+    if (!seen.has(key)) accounts.push(ref);
+    seen.add(key);
+  }
+  return { accounts };
+}
+
+export const parseLinkedConfig = (json: unknown): LinkedConfig => parse(linkedConfigSchema, json);
+
+/** A linked account counts only if its own config names this GitHub user back. */
+export const allowsGithubUser = (config: LinkedConfig, githubLogin: string) =>
+  config.github.toLowerCase() === githubLogin.toLowerCase();
