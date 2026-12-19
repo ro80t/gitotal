@@ -10,8 +10,9 @@ export interface AccountStats {
   name: string | null;
   avatarUrl: string | null;
   repos: number;
-  stars: number;
-  forks: number;
+  /** null when the host has no such count (Bitbucket). */
+  stars: number | null;
+  forks: number | null;
   followers: number | null;
   following: number | null;
   createdAt: string | null;
@@ -188,6 +189,9 @@ export const configUrl = {
     "/repository/files/gitotal%2Fconfig.json/raw",
   gitea: (host: string, user: string) =>
     `https://${host}/api/v1/repos/${enc(user)}/${enc(user)}/raw/gitotal/config.json`,
+  bitbucket: (workspace: string) =>
+    `https://api.bitbucket.org/2.0/repositories/${enc(workspace)}/${enc(workspace)}` +
+    "/src/HEAD/gitotal/config.json",
 };
 
 interface RepoTotals {
@@ -453,6 +457,35 @@ export async function fetchGitea(
     following: optionalCount(user.following_count),
     createdAt: date(user.created),
     contributionsLastYear,
+    contributionsAllTime: null,
+  };
+}
+
+/** bitbucket.org workspace. Bitbucket has no stars, followers or contribution counts. */
+export async function fetchBitbucket(workspace: string): Promise<AccountStats | null> {
+  const api = "https://api.bitbucket.org/2.0";
+
+  const ws = await getJson(`${api}/workspaces/${enc(workspace)}`);
+  if (!isRecord(ws) || !sameName(ws.slug, workspace)) return null;
+
+  // pagelen=0 returns only the total, which anonymously counts public repositories.
+  const page = await getJson(`${api}/repositories/${enc(workspace)}?pagelen=0`);
+  const links = isRecord(ws.links) && isRecord(ws.links.avatar) ? ws.links.avatar : {};
+
+  return {
+    provider: "bitbucket",
+    host: "bitbucket.org",
+    username: workspace,
+    url: `https://bitbucket.org/${enc(workspace)}`,
+    name: shortText(ws.name),
+    avatarUrl: httpsUrl(links.href),
+    repos: isRecord(page) ? count(page.size) : 0,
+    stars: null,
+    forks: null,
+    followers: null,
+    following: null,
+    createdAt: date(ws.created_on),
+    contributionsLastYear: null,
     contributionsAllTime: null,
   };
 }

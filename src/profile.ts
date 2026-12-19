@@ -12,6 +12,7 @@ import {
   fetchGitea,
   fetchGithub,
   fetchGitlab,
+  fetchBitbucket,
   type AccountStats,
 } from "./providers";
 
@@ -48,7 +49,9 @@ async function resolveLinked(
     const url =
       ref.type === "gitlab"
         ? configUrl.gitlab(ref.host, ref.username)
-        : configUrl.gitea(ref.host, ref.username);
+        : ref.type === "bitbucket"
+          ? configUrl.bitbucket(ref.username)
+          : configUrl.gitea(ref.host, ref.username);
 
     const raw = await fetchConfigFile(url);
     if (raw === null) {
@@ -65,7 +68,9 @@ async function resolveLinked(
     const stats =
       ref.type === "gitlab"
         ? await fetchGitlab(ref.host, ref.username)
-        : await fetchGitea(ref.type, ref.host, ref.username);
+        : ref.type === "bitbucket"
+          ? await fetchBitbucket(ref.username)
+          : await fetchGitea(ref.type, ref.host, ref.username);
 
     return stats ?? { ...ref, reason: "user not found" };
   } catch (e) {

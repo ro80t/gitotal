@@ -8,7 +8,7 @@
 
 **All your Git stats, in one place.**
 
-Public repositories, stars, forks and followers from GitHub, GitLab, Gitea and Forgejo —
+Public repositories, stars, forks and followers from GitHub, GitLab, Gitea, Forgejo and Bitbucket —
 including self-hosted instances — added up on a single, shareable page.
 
 [![CI](https://github.com/ro80t/gitotal/actions/workflows/ci.yml/badge.svg)](https://github.com/ro80t/gitotal/actions/workflows/ci.yml)
@@ -36,7 +36,7 @@ including self-hosted instances — added up on a single, shareable page.
 
 ## ✨ Features
 
-- **One page for every host** — GitHub, GitLab, Gitea, Forgejo and Codeberg, self-hosted
+- **One page for every host** — GitHub, GitLab, Gitea, Forgejo, Codeberg and Bitbucket, self-hosted
   instances included.
 - **Verified in both directions** — an account only counts when it links back to the GitHub user,
   so nobody can claim accounts that aren't theirs.
@@ -64,16 +64,17 @@ redirects there. GitHub stats show up automatically. To add other hosts:
     { "type": "gitlab", "username": "you" },
     { "type": "gitlab", "host": "gitlab.example.com", "username": "you" },
     { "type": "forgejo", "host": "codeberg.org", "username": "you" },
-    { "type": "gitea", "host": "git.example.com", "username": "you" }
+    { "type": "gitea", "host": "git.example.com", "username": "you" },
+    { "type": "bitbucket", "username": "your-workspace" }
   ]
 }
 ```
 
-| Field      | Required | Description                                                                |
-| ---------- | :------: | -------------------------------------------------------------------------- |
-| `type`     |    ✓     | `gitlab`, `gitea` or `forgejo` (Codeberg runs Forgejo).                    |
-| `host`     |          | Public hostname. Defaults to `gitlab.com`, `gitea.com` and `codeberg.org`. |
-| `username` |    ✓     | Your username on that host. Up to 8 accounts.                              |
+| Field      | Required | Description                                                                                                                 |
+| ---------- | :------: | --------------------------------------------------------------------------------------------------------------------------- |
+| `type`     |    ✓     | `gitlab`, `gitea`, `forgejo` (Codeberg runs Forgejo) or `bitbucket`.                                                        |
+| `host`     |          | Public hostname. Defaults to `gitlab.com`, `gitea.com`, `codeberg.org` and `bitbucket.org` (Bitbucket: bitbucket.org only). |
+| `username` |    ✓     | Your username on that host. Up to 8 accounts.                                                                               |
 
 **2. On every linked account** — add `gitotal/config.json` to the public `<name>/<name>`
 repository on that host, pointing back to your GitHub account:
@@ -95,7 +96,7 @@ sequenceDiagram
     participant V as Visitor
     participant G as gitotal (Worker)
     participant GH as GitHub
-    participant L as GitLab / Gitea / Forgejo
+    participant L as GitLab / Gitea / Forgejo / Bitbucket
 
     V->>G: GET /u/alice
     G->>GH: user + repositories

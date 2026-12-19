@@ -8,8 +8,8 @@ import { SITE_URL } from "./site";
 // GitHub needs up to 7, each linked account up to 5 (config, user, 2 repo pages, contributions).
 export const MAX_ACCOUNTS = 8;
 
-const providerSchema = z.enum(["gitlab", "gitea", "forgejo"], {
-  error: 'type must be "gitlab", "gitea" or "forgejo"',
+const providerSchema = z.enum(["gitlab", "gitea", "forgejo", "bitbucket"], {
+  error: 'type must be "gitlab", "gitea", "forgejo" or "bitbucket"',
 });
 export type LinkedProvider = z.infer<typeof providerSchema>;
 
@@ -17,6 +17,7 @@ export const DEFAULT_HOSTS: Record<LinkedProvider, string> = {
   gitlab: "gitlab.com",
   gitea: "gitea.com",
   forgejo: "codeberg.org",
+  bitbucket: "bitbucket.org",
 };
 
 // Public DNS names only: at least one dot, no IP literals, no ports, no credentials.
@@ -25,28 +26,36 @@ const USERNAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/;
 
 const $schema = z.string().optional();
 
-const accountSchema = z.strictObject({
-  type: providerSchema.describe(
-    "API flavour of the host. Forgejo (e.g. Codeberg) uses the Gitea API.",
-  ),
-
-  host: z
-    .string()
-    .regex(HOST, { error: 'host must be a public hostname such as "gitlab.com"' })
-    .optional()
-    .describe(
-      "Hostname without scheme. " +
-        "Defaults: gitlab → gitlab.com, gitea → gitea.com, forgejo → codeberg.org.",
+const accountSchema = z
+  .strictObject({
+    type: providerSchema.describe(
+      "API flavour of the host. Forgejo (e.g. Codeberg) uses the Gitea API.",
     ),
 
-  username: z
-    .string()
-    .regex(USERNAME, { error: "username is invalid" })
-    .describe(
-      "Username on that host. " +
-        "The repository <username>/<username> must contain gitotal/config.json.",
-    ),
-});
+    host: z
+      .string()
+      .regex(HOST, { error: 'host must be a public hostname such as "gitlab.com"' })
+      .optional()
+      .describe(
+        "Hostname without scheme. " +
+          "Defaults: gitlab → gitlab.com, gitea → gitea.com, forgejo → codeberg.org. " +
+          "bitbucket supports bitbucket.org only.",
+      ),
+
+    username: z
+      .string()
+      .regex(USERNAME, { error: "username is invalid" })
+      .describe(
+        "Username on that host. " +
+          "The repository <username>/<username> must contain gitotal/config.json. " +
+          "On Bitbucket this is the workspace ID.",
+      ),
+  })
+  // Bitbucket Data Center has a different API, so only bitbucket.org is supported.
+  .refine((a) => a.type !== "bitbucket" || !a.host || a.host.toLowerCase() === "bitbucket.org", {
+    error: 'bitbucket only supports host "bitbucket.org"',
+    path: ["host"],
+  });
 
 export const githubConfigSchema = z
   .strictObject({
@@ -74,7 +83,7 @@ export const linkedConfigSchema = z
   .meta({
     title: "gitotal linked account config",
     description:
-      "gitotal/config.json in <user>/<user> on GitLab, Gitea or Forgejo. " +
+      "gitotal/config.json in <user>/<user> on GitLab, Gitea, Forgejo or Bitbucket. " +
       "Allows the named GitHub user to show this account on gitotal.",
   });
 

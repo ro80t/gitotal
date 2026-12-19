@@ -9,8 +9,8 @@ import { REPO_URL } from "../src/site";
     <h2>What gitotal reads</h2>
     <p>
       Only public data: profile and repository statistics from the public APIs of GitHub, GitLab,
-      Gitea and Forgejo instances, and the public <code>gitotal/config.json</code> files you
-      publish. gitotal never asks for a login and cannot see private repositories.
+      Gitea and Forgejo instances, Bitbucket, and the public <code>gitotal/config.json</code> files
+      you publish. gitotal never asks for a login and cannot see private repositories.
     </p>
 
     <h2>What gitotal stores</h2>

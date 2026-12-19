@@ -6,8 +6,16 @@ const { parseGithubConfig, parseLinkedConfig, allowsGithubUser, jsonSchemas } =
   await import("../src/config");
 const { redirectTarget } = await import("../src/redirect");
 const { buildProfile } = await import("../src/profile");
-const { enc, httpsUrl, fetchGitlab, fetchGitea, fetchGithub, fetchConfigFile, HttpError } =
-  await import("../src/providers");
+const {
+  enc,
+  httpsUrl,
+  fetchGitlab,
+  fetchGitea,
+  fetchGithub,
+  fetchBitbucket,
+  fetchConfigFile,
+  HttpError,
+} = await import("../src/providers");
 
 describe("redirectTarget", () => {
   it("redirects bare usernames", () => {
@@ -65,9 +73,17 @@ describe("config parsing", () => {
         parseGithubConfig({ accounts: [{ type: "gitea", host, username: "a" }] }),
       ).toThrow("host must be a public hostname");
     }
-    expect(() => parseGithubConfig({ accounts: [{ type: "bitbucket", username: "a" }] })).toThrow(
+    expect(() => parseGithubConfig({ accounts: [{ type: "sourcehut", username: "a" }] })).toThrow(
       "type must be",
     );
+    expect(() =>
+      parseGithubConfig({
+        accounts: [{ type: "bitbucket", host: "git.example.com", username: "a" }],
+      }),
+    ).toThrow('bitbucket only supports host "bitbucket.org"');
+    expect(
+      parseGithubConfig({ accounts: [{ type: "bitbucket", username: "a" }] }).accounts,
+    ).toEqual([{ type: "bitbucket", host: "bitbucket.org", username: "a" }]);
     expect(() =>
       parseGithubConfig({ accounts: Array(9).fill({ type: "gitlab", username: "a" }) }),
     ).toThrow("at most 8 accounts");
@@ -92,7 +108,7 @@ describe("generated JSON Schemas", () => {
           maxItems: 8,
           items: {
             required: ["type", "username"],
-            properties: { type: { enum: ["gitlab", "gitea", "forgejo"] } },
+            properties: { type: { enum: ["gitlab", "gitea", "forgejo", "bitbucket"] } },
           },
         },
       },
@@ -379,5 +395,37 @@ describe("contributions", () => {
     const stats = await fetchGitea("gitea", "gitea.com", "me");
     expect(stats?.username).toBe("me");
     expect(stats?.contributionsLastYear).toBeNull();
+  });
+});
+
+describe("fetchBitbucket", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reads the workspace and its public repository count", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/workspaces/me")) {
+        return Response.json({
+          slug: "me",
+          name: "Me",
+          created_on: "2020-01-01T00:00:00Z",
+          links: { avatar: { href: "https://bitbucket.org/workspaces/me/avatar/" } },
+        });
+      }
+      if (url.endsWith("/repositories/me?pagelen=0")) return Response.json({ size: 7, values: [] });
+      return new Response(null, { status: 404 });
+    });
+
+    expect(await fetchBitbucket("me")).toMatchObject({
+      provider: "bitbucket",
+      url: "https://bitbucket.org/me",
+      name: "Me",
+      avatarUrl: "https://bitbucket.org/workspaces/me/avatar/",
+      repos: 7,
+      stars: null,
+      forks: null,
+      createdAt: "2020-01-01T00:00:00Z",
+    });
+    expect(await fetchBitbucket("ghost")).toBeNull();
   });
 });

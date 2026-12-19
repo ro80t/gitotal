@@ -19,6 +19,7 @@ const githubExample = JSON.stringify(
       { type: "gitlab", host: "gitlab.example.com", username: "you" },
       { type: "forgejo", host: "codeberg.org", username: "your-codeberg-name" },
       { type: "gitea", host: "git.example.com", username: "you" },
+      { type: "bitbucket", username: "your-bitbucket-workspace" },
     ],
   },
   null,
@@ -44,7 +45,7 @@ async function copy(id: string, text: string) {
   setTimeout(() => (copied.value = null), 1500);
 }
 
-const hosts = ["GitHub", "GitLab", "Gitea", "Forgejo", "Codeberg", "Self-hosted"];
+const hosts = ["GitHub", "GitLab", "Gitea", "Forgejo", "Codeberg", "Bitbucket", "Self-hosted"];
 
 const steps = [
   {
@@ -76,7 +77,8 @@ const preview = [
       <h1>All your Git stats,<br /><span class="accent">in one place.</span></h1>
       <p class="lead">
         gitotal adds up your public repositories, stars, forks and followers across GitHub, GitLab,
-        Gitea and Forgejo — including self-hosted instances — on a single, shareable page.
+        Gitea, Forgejo and Bitbucket — including self-hosted instances — on a single, shareable
+        page.
       </p>
 
       <form class="lookup" @submit.prevent="go">
@@ -141,8 +143,9 @@ const preview = [
     <p class="eyebrow">Setup</p>
     <h2>Two small JSON files</h2>
     <p class="muted">
-      <code>type</code> is <code>gitlab</code>, <code>gitea</code> or <code>forgejo</code>.
-      <code>host</code> defaults to gitlab.com, gitea.com and codeberg.org. Up to 8 accounts.
+      <code>type</code> is <code>gitlab</code>, <code>gitea</code>, <code>forgejo</code> or
+      <code>bitbucket</code>. <code>host</code> defaults to gitlab.com, gitea.com, codeberg.org and
+      bitbucket.org (Bitbucket supports bitbucket.org only). Up to 8 accounts.
     </p>
 
     <div class="code-grid">
