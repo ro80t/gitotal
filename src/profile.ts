@@ -126,7 +126,8 @@ const edgeCache = () => (globalThis as { caches?: { default?: Cache } }).caches?
 /** buildProfile behind the Cache API. Upstream errors are thrown and never cached. */
 export async function getProfile(username: string, githubToken?: string): Promise<Profile | null> {
   const cache = edgeCache();
-  const key = new Request(`${SITE_URL}/__cache/profile/${username.toLowerCase()}`);
+  // Keyed by build, so a deploy never serves profiles cached in an older shape.
+  const key = new Request(`${SITE_URL}/__cache/profile/${__BUILD_ID__}/${username.toLowerCase()}`);
 
   const hit = await cache?.match(key);
   if (hit) return ((await hit.json()) as { profile: Profile | null }).profile;
