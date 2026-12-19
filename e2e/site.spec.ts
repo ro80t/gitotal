@@ -54,3 +54,32 @@ test("path tricks do not leak anything", async ({ request }) => {
   expect(dots.status()).toBe(200);
   expect(await dots.text()).toContain("All your Git stats");
 });
+
+test("pages render under the CSP without console errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  for (const path of ["/", "/privacy"]) {
+    const res = await page.goto(path);
+    expect(res?.status()).toBe(200);
+    expect(res?.headers()["content-security-policy"]).toContain("script-src");
+  }
+  // Client-side navigation exercises the hydrated app under the policy.
+  await page.locator("a.logo").click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Git stats");
+
+  expect(errors).toEqual([]);
+});
+
+test("unknown pages get the custom 404", async ({ page }) => {
+  const res = await page.goto("/no/such/page");
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Page not found");
+});
+
+test("security.txt is published", async ({ request }) => {
+  const res = await request.get("/.well-known/security.txt");
+  expect(res.status()).toBe(200);
+  expect(await res.text()).toContain("Contact: https://github.com/ro80t/gitotal/security");
+});

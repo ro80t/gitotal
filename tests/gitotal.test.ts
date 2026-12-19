@@ -6,7 +6,8 @@ const { parseGithubConfig, parseLinkedConfig, allowsGithubUser, jsonSchemas } =
   await import("../src/config");
 const { redirectTarget } = await import("../src/redirect");
 const { buildProfile } = await import("../src/profile");
-const { enc, httpsUrl, fetchGitlab, fetchGitea } = await import("../src/providers");
+const { enc, httpsUrl, fetchGitlab, fetchGitea, fetchGithub, fetchConfigFile, HttpError } =
+  await import("../src/providers");
 
 describe("redirectTarget", () => {
   it("redirects bare usernames", () => {
@@ -29,6 +30,19 @@ describe("redirectTarget", () => {
       expect(redirectTarget(p)).toBeNull();
     }
   });
+});
+
+it("every top-level page and route is reserved from the username redirect", async () => {
+  const { readdirSync } = await import("node:fs");
+  const names = ["pages", "routes"].flatMap((dir) =>
+    readdirSync(dir)
+      .filter((name) => !name.startsWith("_") && !name.startsWith("."))
+      .map((name) => name.replace(/(\.server)?\.(vue|ts)$/, ""))
+      .filter((name) => name !== "index" && name !== "layout"),
+  );
+
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) expect(redirectTarget(`/${name}`)).toBeNull();
 });
 
 describe("config parsing", () => {
@@ -180,37 +194,101 @@ describe("hostile upstream data", () => {
     const urls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       urls.push(String(input));
-      return String(input).includes("/users?username=")
-        ? Response.json([
-            {
-              id: "..",
-              username: "a",
-              name: "",
-              avatar_url: "javascript:x",
-              web_url: "javascript:alert(1)",
-            },
-          ])
-        : Response.json([]);
+      return Response.json([
+        { id: "..", username: "a", avatar_url: "javascript:x", web_url: "javascript:alert(1)" },
+      ]);
     });
-    await expect(fetchGitlab("evil.example", "a")).rejects.toThrow("invalid path segment");
-    expect(urls.every((u) => u.startsWith("https://evil.example/"))).toBe(true);
+
+    expect(await fetchGitlab("evil.example", "a")).toBeNull();
+    expect(urls).toEqual(["https://evil.example/api/v4/users?username=a"]);
   });
 
-  it("builds profile links itself instead of trusting the instance", async () => {
+  it("builds profile links itself and sanitizes values", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
       String(input).endsWith("/users/a")
         ? Response.json({
             login: "a",
-            full_name: "",
+            full_name: "x".repeat(10_000),
             avatar_url: "javascript:x",
-            followers_count: 0,
-            following_count: 0,
-            created: "",
+            followers_count: "999",
+            following_count: -1,
+            created: "<script>",
           })
-        : Response.json([]),
+        : Response.json([{ fork: false, stars_count: "1e9", forks_count: 2 }]),
     );
+
     const stats = await fetchGitea("gitea", "git.example.com", "a");
-    expect(stats?.url).toBe("https://git.example.com/a");
-    expect(stats?.avatarUrl).toBeNull();
+
+    expect(stats).toMatchObject({
+      url: "https://git.example.com/a",
+      avatarUrl: null,
+      followers: null,
+      following: null,
+      createdAt: null,
+      repos: 1,
+      stars: 0,
+      forks: 2,
+    });
+    expect(stats?.name).toHaveLength(100);
+  });
+
+  it("rejects an instance that answers for a different user", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ login: "torvalds" }));
+
+    expect(await fetchGitea("forgejo", "evil.example", "a")).toBeNull();
+  });
+
+  it("does not follow redirects to another origin", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, { status: 302, headers: { location: "https://internal.example/x" } }),
+    );
+
+    await expect(fetchGitea("gitea", "evil.example", "a")).rejects.toThrow(HttpError);
+  });
+
+  it("refuses oversized responses", async () => {
+    const huge = JSON.stringify({ github: "a".repeat(100_000) });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(huge));
+
+    await expect(fetchConfigFile("https://evil.example/c.json")).rejects.toThrow("more than");
+  });
+});
+
+describe("GITHUB_TOKEN", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const githubUser = { login: "ro80t", public_repos: 0 };
+
+  it("works without a token and sends no Authorization header", async () => {
+    const auth: (string | null)[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      auth.push(new Headers(init?.headers).get("authorization"));
+      return Response.json(auth.length === 1 ? githubUser : []);
+    });
+
+    expect((await fetchGithub("ro80t"))?.username).toBe("ro80t");
+    expect(auth.every((a) => a === null)).toBe(true);
+  });
+
+  it("sends the token when set", async () => {
+    const auth: (string | null)[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      auth.push(new Headers(init?.headers).get("authorization"));
+      return Response.json(auth.length === 1 ? githubUser : []);
+    });
+
+    await fetchGithub("ro80t", "secret");
+    expect(auth.every((a) => a === "Bearer secret")).toBe(true);
+  });
+
+  it("falls back to anonymous access when the token is rejected", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (new Headers(init?.headers).has("authorization")) {
+        return new Response("bad credentials", { status: 401 });
+      }
+      return Response.json(String(input).includes("/repos") ? [] : githubUser);
+    });
+
+    expect((await fetchGithub("ro80t", "revoked"))?.username).toBe("ro80t");
   });
 });

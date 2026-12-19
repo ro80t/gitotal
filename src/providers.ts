@@ -17,44 +17,136 @@ export interface AccountStats {
   createdAt: string | null;
 }
 
+/** A non-2xx, non-404 upstream response, or a redirect gitotal refused to follow. */
+export class HttpError extends Error {
+  constructor(
+    readonly host: string,
+    readonly status: number,
+  ) {
+    super(`${host} responded with ${status}`);
+  }
+}
+
 const USER_AGENT = "gitotal (+https://gitotal.com)";
+const TIMEOUT_MS = 8000;
+const MAX_REDIRECTS = 3;
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const MAX_CONFIG_BYTES = 64 * 1024;
 
 // ponytail: repo pages are capped to stay inside the subrequest budget;
 // stars of repos past the cap are not counted.
 const GITHUB_REPO_PAGES = 3;
 const LINKED_REPO_PAGES = 2;
 
+type Json = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+const count = (value: unknown) => (isCount(value) ? value : 0);
+const optionalCount = (value: unknown) => (isCount(value) ? value : null);
+
+const shortText = (value: unknown, maxLength = 100) =>
+  typeof value === "string" && value ? value.slice(0, maxLength) : null;
+
+const date = (value: unknown) =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value.slice(0, 40) : null;
+
+const sameName = (value: unknown, expected: string): value is string =>
+  typeof value === "string" && value.toLowerCase() === expected.toLowerCase();
+
+/**
+ * GET with a timeout; null on 404. Redirects are followed only within the same origin, so a
+ * self-hosted instance can't bounce gitotal (or GitHub's Authorization header) to another server.
+ */
 async function request(
   url: string,
   headers: Record<string, string> = {},
 ): Promise<Response | null> {
-  const res = await fetch(url, {
-    headers: { "user-agent": USER_AGENT, accept: "application/json", ...headers },
-    redirect: "follow",
-    signal: AbortSignal.timeout(8000),
-  });
+  let target = new URL(url);
 
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`${new URL(url).host} responded with ${res.status}`);
-  return res;
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(target, {
+      headers: { "user-agent": USER_AGENT, accept: "application/json", ...headers },
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+
+    const location = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && location) {
+      await res.body?.cancel();
+      const next = new URL(location, target);
+      if (next.origin !== target.origin || hop >= MAX_REDIRECTS) {
+        throw new HttpError(target.host, res.status);
+      }
+      target = next;
+      continue;
+    }
+
+    if (res.status === 404) return null;
+    if (!res.ok) throw new HttpError(target.host, res.status);
+
+    return res;
+  }
 }
 
-async function getJson<T>(url: string, headers?: Record<string, string>): Promise<T | null> {
+/** Reads the body, aborting once it exceeds maxBytes so a hostile host can't exhaust memory. */
+async function readText(res: Response, maxBytes: number): Promise<string> {
+  const host = new URL(res.url || "https://unknown").host;
+  const tooLarge = () => new Error(`${host} sent more than ${maxBytes} bytes`);
+
+  if (Number(res.headers.get("content-length")) > maxBytes) throw tooLarge();
+
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+
+  return new Blob(chunks as BlobPart[]).text();
+}
+
+async function getJson(
+  url: string,
+  headers?: Record<string, string>,
+  maxBytes = MAX_JSON_BYTES,
+): Promise<unknown> {
   const res = await request(url, headers);
-  return res ? ((await res.json()) as T) : null;
-}
-
-/** Fetches and JSON-parses a config file; null when it does not exist. */
-export async function fetchConfigFile(url: string): Promise<unknown> {
-  const res = await request(url);
   if (!res) return null;
 
-  const text = await res.text();
+  const text = await readText(res, maxBytes);
 
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new Error("config.json is not valid JSON");
+    throw new Error(`${new URL(url).host} returned invalid JSON`);
+  }
+}
+
+/** Fetches and JSON-parses a gitotal/config.json; null when it does not exist. */
+export async function fetchConfigFile(url: string): Promise<unknown> {
+  try {
+    return await getJson(url, undefined, MAX_CONFIG_BYTES);
+  } catch (e) {
+    if (e instanceof Error && e.message.endsWith("invalid JSON")) {
+      throw new Error("config.json is not valid JSON");
+    }
+    throw e;
   }
 }
 
@@ -67,12 +159,13 @@ export function enc(value: string | number): string {
   const s = String(value);
 
   if (s === "" || s === "." || s === "..") throw new Error(`invalid path segment "${s}"`);
+
   return encodeURIComponent(s);
 }
 
 /** Only https URLs from upstream are rendered as links/images (blocks javascript:, data: …). */
 export function httpsUrl(value: unknown): string | null {
-  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return null;
 
   return new URL(value).protocol === "https:" ? value : null;
 }
@@ -87,179 +180,148 @@ export const configUrl = {
     `https://${host}/api/v1/repos/${enc(user)}/${enc(user)}/raw/gitotal/config.json`,
 };
 
-async function sumPages<R>(
+interface RepoTotals {
+  repos: number;
+  stars: number;
+  forks: number;
+}
+
+interface RepoFields {
+  fork: boolean;
+  stars: unknown;
+  forks: unknown;
+}
+
+async function sumRepos(
   pages: number,
   pageSize: number,
-  url: (page: number) => string,
-  add: (repo: R) => void,
+  pageUrl: (page: number) => string,
+  read: (repo: Json) => RepoFields,
   headers?: Record<string, string>,
-): Promise<number> {
-  let count = 0;
+): Promise<RepoTotals> {
+  const totals = { repos: 0, stars: 0, forks: 0 };
 
   for (let page = 1; page <= pages; page++) {
-    const repos = (await getJson<R[]>(url(page), headers)) ?? [];
-    repos.forEach(add);
-    count += repos.length;
+    const list = await getJson(pageUrl(page), headers);
+    if (!Array.isArray(list)) break;
 
-    if (repos.length < pageSize) break;
+    for (const item of list) {
+      if (!isRecord(item)) continue;
+
+      totals.repos++;
+      const repo = read(item);
+      if (repo.fork) continue;
+
+      totals.stars += count(repo.stars);
+      totals.forks += count(repo.forks);
+    }
+
+    if (list.length < pageSize) break;
   }
 
-  return count;
+  return totals;
 }
 
-interface GithubUser {
-  login: string;
-  name: string | null;
-  avatar_url: string;
-  public_repos: number;
-  followers: number;
-  following: number;
-  created_at: string;
-}
-
-interface GithubRepo {
-  fork: boolean;
-  stargazers_count: number;
-  forks_count: number;
-}
-
+/** GitHub stats; works with or without a token, and falls back to anonymous if the token is rejected. */
 export async function fetchGithub(username: string, token?: string): Promise<AccountStats | null> {
+  try {
+    return await fetchGithubAs(username, token);
+  } catch (e) {
+    const tokenRejected = token && e instanceof HttpError && e.status === 401;
+    if (!tokenRejected) throw e;
+
+    console.warn("GITHUB_TOKEN was rejected by GitHub; continuing without it");
+    return fetchGithubAs(username);
+  }
+}
+
+async function fetchGithubAs(username: string, token?: string): Promise<AccountStats | null> {
   const headers: Record<string, string> = { "x-github-api-version": "2022-11-28" };
   if (token) headers.authorization = `Bearer ${token}`;
 
-  const user = await getJson<GithubUser>(`https://api.github.com/users/${enc(username)}`, headers);
-  if (!user) return null;
+  const user = await getJson(`https://api.github.com/users/${enc(username)}`, headers);
+  if (!isRecord(user) || typeof user.login !== "string") return null;
+  const login = user.login;
 
-  let stars = 0;
-  let forks = 0;
-
-  await sumPages<GithubRepo>(
+  const { stars, forks } = await sumRepos(
     GITHUB_REPO_PAGES,
     100,
-    (p) =>
-      `https://api.github.com/users/${enc(user.login)}/repos?type=owner&per_page=100&page=${p}`,
-    (r) => {
-      if (r.fork) return;
-      stars += r.stargazers_count;
-      forks += r.forks_count;
-    },
+    (p) => `https://api.github.com/users/${enc(login)}/repos?type=owner&per_page=100&page=${p}`,
+    (r) => ({ fork: r.fork === true, stars: r.stargazers_count, forks: r.forks_count }),
     headers,
   );
 
   return {
     provider: "github",
     host: "github.com",
-    username: user.login,
-    url: `https://github.com/${enc(user.login)}`,
-    name: user.name,
+    username: login,
+    url: `https://github.com/${enc(login)}`,
+    name: shortText(user.name),
     avatarUrl: httpsUrl(user.avatar_url),
-    repos: user.public_repos,
+    repos: count(user.public_repos),
     stars,
     forks,
-    followers: user.followers,
-    following: user.following,
-    createdAt: user.created_at,
+    followers: optionalCount(user.followers),
+    following: optionalCount(user.following),
+    createdAt: date(user.created_at),
   };
 }
 
-interface GitlabUser {
-  id: number;
-  username: string;
-  name: string;
-  avatar_url: string | null;
-}
-
-interface GitlabProject {
-  star_count: number;
-  forks_count: number;
-  forked_from_project?: unknown;
-}
-
 export async function fetchGitlab(host: string, username: string): Promise<AccountStats | null> {
-  const [user] =
-    (await getJson<GitlabUser[]>(`https://${host}/api/v4/users?username=${enc(username)}`)) ?? [];
-  if (!user) return null;
+  const users = await getJson(`https://${host}/api/v4/users?username=${enc(username)}`);
+  const user = Array.isArray(users)
+    ? users.find((u): u is Json => isRecord(u) && sameName(u.username, username))
+    : undefined;
+  if (!user || !Number.isSafeInteger(user.id)) return null;
 
-  let stars = 0;
-  let forks = 0;
-
-  const repos = await sumPages<GitlabProject>(
+  // ponytail: anonymous GitLab responses omit forked_from_project, so forks count as originals here.
+  const totals = await sumRepos(
     LINKED_REPO_PAGES,
     100,
-    (p) => `https://${host}/api/v4/users/${enc(user.id)}/projects?per_page=100&page=${p}`,
-    (r) => {
-      if (r.forked_from_project) return;
-      stars += r.star_count;
-      forks += r.forks_count;
-    },
+    (p) => `https://${host}/api/v4/users/${enc(user.id as number)}/projects?per_page=100&page=${p}`,
+    (r) => ({ fork: r.forked_from_project != null, stars: r.star_count, forks: r.forks_count }),
   );
 
   return {
     provider: "gitlab",
     host,
-    username: user.username,
-    url: `https://${host}/${enc(user.username)}`,
-    name: user.name || null,
+    username,
+    url: `https://${host}/${enc(username)}`,
+    name: shortText(user.name),
     avatarUrl: httpsUrl(user.avatar_url),
-    repos,
-    stars,
-    forks,
+    ...totals,
     followers: null,
     following: null,
     createdAt: null,
   };
 }
 
-interface GiteaUser {
-  login: string;
-  full_name: string;
-  avatar_url: string;
-  followers_count: number;
-  following_count: number;
-  created: string;
-}
-
-interface GiteaRepo {
-  fork: boolean;
-  stars_count: number;
-  forks_count: number;
-}
-
-/** Gitea and Forgejo share the same API. */
+/** Gitea and Forgejo (e.g. Codeberg) share the same API. */
 export async function fetchGitea(
   provider: "gitea" | "forgejo",
   host: string,
   username: string,
 ): Promise<AccountStats | null> {
-  const user = await getJson<GiteaUser>(`https://${host}/api/v1/users/${enc(username)}`);
-  if (!user) return null;
+  const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`);
+  if (!isRecord(user) || !sameName(user.login, username)) return null;
 
-  let stars = 0;
-  let forks = 0;
-
-  const repos = await sumPages<GiteaRepo>(
+  const totals = await sumRepos(
     LINKED_REPO_PAGES,
     50,
-    (p) => `https://${host}/api/v1/users/${enc(user.login)}/repos?limit=50&page=${p}`,
-    (r) => {
-      if (r.fork) return;
-      stars += r.stars_count;
-      forks += r.forks_count;
-    },
+    (p) => `https://${host}/api/v1/users/${enc(username)}/repos?limit=50&page=${p}`,
+    (r) => ({ fork: r.fork === true, stars: r.stars_count, forks: r.forks_count }),
   );
 
   return {
     provider,
     host,
-    username: user.login,
-    url: `https://${host}/${enc(user.login)}`,
-    name: user.full_name || null,
+    username,
+    url: `https://${host}/${enc(username)}`,
+    name: shortText(user.full_name),
     avatarUrl: httpsUrl(user.avatar_url),
-    repos,
-    stars,
-    forks,
-    followers: user.followers_count,
-    following: user.following_count,
-    createdAt: user.created,
+    ...totals,
+    followers: optionalCount(user.followers_count),
+    following: optionalCount(user.following_count),
+    createdAt: date(user.created),
   };
 }

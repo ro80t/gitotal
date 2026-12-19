@@ -21,6 +21,7 @@ import "../src/styles.css";
     <p>
       gitotal is open source — <a :href="REPO_URL" rel="noopener">ro80t/gitotal</a>. Data comes from
       the public APIs of each Git host and is cached for up to an hour.
+      <a href="/privacy">Privacy</a>
     </p>
   </footer>
 </template>

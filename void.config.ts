@@ -20,10 +20,24 @@ export default defineConfig({
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
   },
+  // Nonce-based policy from Void. Avatars come from any self-hosted instance, so images allow https:.
+  csp: {
+    report: false,
+    directives: {
+      imgSrc: ["'self'", "data:", "https:"],
+      frameAncestors: ["'none'"],
+    },
+  },
   routing: {
     alwaysUseHttps: true,
     headers: {
-      "/*": ["X-Content-Type-Options: nosniff", "Referrer-Policy: strict-origin-when-cross-origin"],
+      "/*": [
+        "X-Content-Type-Options: nosniff",
+        "Referrer-Policy: strict-origin-when-cross-origin",
+        "X-Frame-Options: DENY",
+        "Strict-Transport-Security: max-age=31536000",
+        "Permissions-Policy: camera=(), microphone=(), geolocation=()",
+      ],
     },
   },
 });
