@@ -10,19 +10,19 @@ function go() {
   if (name) router.visit(`/u/${encodeURIComponent(name)}`);
 }
 
-const githubExample = `{
-  "$schema": "https://gitotal.com/schema/github.json",
-  "accounts": [
-    { "type": "gitlab", "username": "your-gitlab-name" },
-    { "type": "forgejo", "host": "codeberg.org", "username": "your-codeberg-name" },
-    { "type": "gitea", "host": "git.example.com", "username": "you" }
-  ]
-}`;
+const githubExample = JSON.stringify({
+  $schema: "https://gitotal.com/schema/github.json",
+  accounts: [
+    { type: "gitlab", username: "your-gitlab-name" },
+    { type: "forgejo", host: "codeberg.org", username: "your-codeberg-name" },
+    { type: "gitea", host: "git.example.com", username: "you" },
+  ],
+});
 
-const linkedExample = `{
-  "$schema": "https://gitotal.com/schema/linked.json",
-  "github": "your-github-name"
-}`;
+const linkedExample = JSON.stringify({
+  $schema: "https://gitotal.com/schema/linked.json",
+  github: "your-github-name",
+});
 </script>
 
 <template>
