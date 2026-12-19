@@ -45,7 +45,8 @@ including self-hosted instances — added up on a single, shareable page.
 - **Contributions too** — last-year contributions from every host, plus all-time GitHub
   contributions when a `GITHUB_TOKEN` is configured.
 - **Edge-fast and nearly free to run** — Cloudflare Workers plus the Cache API; no D1, no KV.
-- **Open JSON API** — the same data at `/api/u/<username>`, CORS-enabled.
+- **Open JSON API** — the same data at `/api/u/<username>`, CORS-enabled. See the
+  [terms](https://gitotal.com/terms) for fair use.
 - **Private by default** — no cookies, no analytics, strict CSP. See the
   [privacy page](https://gitotal.com/privacy).
 

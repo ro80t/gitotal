@@ -60,7 +60,7 @@ test("pages render under the CSP without console errors", async ({ page }) => {
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   page.on("pageerror", (err) => errors.push(err.message));
 
-  for (const path of ["/", "/privacy"]) {
+  for (const path of ["/", "/privacy", "/terms"]) {
     const res = await page.goto(path);
     expect(res?.status()).toBe(200);
     expect(res?.headers()["content-security-policy"]).toContain("script-src");

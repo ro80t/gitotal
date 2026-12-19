@@ -30,6 +30,7 @@ import "../src/styles.css";
       </p>
       <nav>
         <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
         <a :href="REPO_URL" rel="noopener">Source</a>
         <a :href="`${REPO_URL}/blob/main/.github/CONTRIBUTING.md`" rel="noopener">Contributing</a>
       </nav>

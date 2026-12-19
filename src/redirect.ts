@@ -1,5 +1,5 @@
 // First path segments owned by the site. Everything else at /:name is treated as a GitHub username.
-const RESERVED = new Set(["u", "api", "schema", "privacy"]);
+const RESERVED = new Set(["u", "api", "schema", "privacy", "terms"]);
 
 export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
