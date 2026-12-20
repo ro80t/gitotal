@@ -706,6 +706,30 @@ td {
   font-weight: 600;
 }
 
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.chart-controls {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.chart-controls select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 400;
+  padding: 0.25rem 0.5rem;
+}
+
 .chart-frame {
   position: relative;
 }

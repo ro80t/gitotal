@@ -44,8 +44,9 @@ including self-hosted instances — added up on a single, shareable page.
   files with published [JSON Schemas](https://gitotal.com/schema/github.json).
 - **Contributions too** — last-year contributions from every host, plus all-time GitHub
   contributions when a `GITHUB_TOKEN` is configured.
-- **Activity charts** — a combined daily heatmap and monthly bars per account, drawn in the
-  browser from the same data.
+- **Activity charts** — a combined daily heatmap and a bar chart with a period (30 days,
+  3 months, 12 months) and category (by account, by host, combined) picker, drawn in the browser
+  from the same data.
 - **Edge-fast and nearly free to run** — Cloudflare Workers plus the Cache API; no D1, no KV.
 - **Open JSON API** — the same data at `/api/u/<username>`, CORS-enabled. See the
   [terms](https://gitotal.com/terms) for fair use.

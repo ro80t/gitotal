@@ -5,6 +5,7 @@ vi.mock("void", () => ({ waitUntil: () => {} }));
 const { parseGithubConfig, parseLinkedConfig, allowsGithubUser, jsonSchemas } =
   await import("../src/config");
 const { redirectTarget } = await import("../src/redirect");
+const { periodBuckets, sumBucket } = await import("../src/chart");
 const { buildProfile, getProfile } = await import("../src/profile");
 const {
   enc,
@@ -626,5 +627,29 @@ describe("hostile JSON", () => {
 
     expect(cached?.username).toBe("me");
     expect(Object.hasOwn(cached!, "then")).toBe(false);
+  });
+});
+
+describe("periodBuckets", () => {
+  const today = new Date("2026-12-20"); // a Sunday
+
+  it.each([
+    ["month", 30, "2026-11-21", "2026-12-21"],
+    ["quarter", 13, "2026-09-27", "2026-12-27"],
+    ["year", 12, "2026-01-01", "2027-01-01"],
+  ] as const)("covers %s with contiguous bars", (period, length, from, to) => {
+    const buckets = periodBuckets(period, today);
+    expect(buckets.length).toBe(length);
+    expect([buckets[0]!.from, buckets.at(-1)!.to]).toStrictEqual([from, to]);
+    expect(buckets.every((b, i) => i === 0 || b.from === buckets[i - 1]!.to)).toBe(true);
+  });
+
+  it("sums only the days inside a bucket", () => {
+    const [dec] = periodBuckets("year", today).slice(-1);
+    const days: Record<string, number>[] = [
+      { "2026-11-30": 5, "2026-12-01": 2, "2026-12-31": 3 },
+      { "2026-12-20": 1 },
+    ];
+    expect(sumBucket(days, dec!)).toBe(6);
   });
 });

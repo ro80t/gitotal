@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { PERIODS, periodBuckets, sumBucket, type Period } from "../chart";
 import type { AccountStats } from "../providers";
 
 const { accounts } = defineProps<{ accounts: AccountStats[] }>();
@@ -13,18 +14,32 @@ const plural = (n: number) => `${fmt(n)} contribution${n === 1 ? "" : "s"}`;
 
 const today = new Date(new Date().toISOString().slice(0, 10));
 
-// Hues are assigned in account order and never recycled; a 9th account folds into "Other".
+const CATEGORIES = { account: "By account", host: "By host", total: "All accounts" } as const;
+const category = ref<keyof typeof CATEGORIES>("total");
+const period = ref<Period>("year");
+
+const allDays = computed(() =>
+  accounts.flatMap((a) => (a.contributionDays ? [a.contributionDays] : [])),
+);
+
+// Hues are assigned in group order and never recycled; a 9th group folds into "Other".
 const series = computed(() => {
   const withDays = accounts.filter((a) => a.contributionDays !== null);
-  const named = withDays.slice(0, withDays.length > SLOTS ? SLOTS - 1 : SLOTS);
-  const rest = withDays.slice(named.length);
-  const list = named.map((a, i) => ({
-    label: `${a.username} · ${a.host}`,
-    slot: i + 1,
-    days: [a.contributionDays!],
-  }));
-  if (rest.length)
-    list.push({ label: "Other", slot: SLOTS, days: rest.map((a) => a.contributionDays!) });
+  const groups = new Map<string, Record<string, number>[]>();
+  for (const a of withDays) {
+    const label =
+      category.value === "account"
+        ? `${a.username} · ${a.host}`
+        : category.value === "host"
+          ? a.host
+          : "All accounts";
+    groups.set(label, [...(groups.get(label) ?? []), a.contributionDays!]);
+  }
+  const entries = [...groups];
+  const named = entries.slice(0, entries.length > SLOTS ? SLOTS - 1 : SLOTS);
+  const list = named.map(([label, days], i) => ({ label, slot: i + 1, days }));
+  const rest = entries.slice(named.length).flatMap(([, days]) => days);
+  if (rest.length) list.push({ label: "Other", slot: SLOTS, days: rest });
   return list;
 });
 
@@ -35,7 +50,7 @@ const countOn = (days: Record<string, number>[], key: string) =>
 const CELL = 11;
 const GAP = 2;
 const heatmap = computed(() => {
-  const all = series.value.flatMap((s) => s.days);
+  const all = allDays.value;
   const start = today.getTime() - (52 * 7 + today.getUTCDay()) * DAY_MS;
   const cells: { key: string; x: number; y: number; n: number }[] = [];
   for (let t = start; t <= today.getTime(); t += DAY_MS) {
@@ -68,24 +83,19 @@ const monthLabels = computed(() => {
     .map((c) => ({ x: c.x, text: MONTH_FMT.format(new Date(c.key)) }));
 });
 
-// Monthly bars: the last 12 calendar months, stacked by account.
-const BAR_W = 34;
-const BAR_GAP = 14;
+// Bars for the selected period, stacked by the selected category.
+const BAR_SIZES: Record<Period, { w: number; gap: number }> = {
+  month: { w: 14, gap: 6 },
+  quarter: { w: 28, gap: 12 },
+  year: { w: 34, gap: 14 },
+};
 const PLOT_H = 160;
 const AXIS_W = 40;
 const bars = computed(() => {
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 11 + i, 1));
-    return { prefix: d.toISOString().slice(0, 7), label: MONTH_FMT.format(d) };
-  });
-  const sumMonth = (days: Record<string, number>[], prefix: string) =>
-    days.reduce(
-      (n, d) => n + Object.entries(d).reduce((m, [k, v]) => (k.startsWith(prefix) ? m + v : m), 0),
-      0,
-    );
-  const columns = months.map((m) => ({
-    ...m,
-    values: series.value.map((s) => ({ s, n: sumMonth(s.days, m.prefix) })),
+  const { w: BAR_W, gap: BAR_GAP } = BAR_SIZES[period.value];
+  const columns = periodBuckets(period.value, today).map((b) => ({
+    ...b,
+    values: series.value.map((s) => ({ s, n: sumBucket(s.days, b) })),
   }));
   const max = Math.max(1, ...columns.map((c) => c.values.reduce((a, v) => a + v.n, 0)));
   const step = niceStep(max / 3);
@@ -95,6 +105,7 @@ const bars = computed(() => {
   return {
     ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step),
     scale,
+    barWidth: BAR_W,
     width: AXIS_W + columns.length * (BAR_W + BAR_GAP),
     columns: columns.map((c, i) => {
       const x = AXIS_W + i * (BAR_W + BAR_GAP) + BAR_GAP / 2;
@@ -133,7 +144,7 @@ function showTip(e: MouseEvent | FocusEvent, chart: "heat" | "bars", text: strin
 </script>
 
 <template>
-  <section v-if="series.length" class="charts" aria-label="Contribution charts">
+  <section v-if="allDays.length" class="charts" aria-label="Contribution charts">
     <h2>Activity</h2>
 
     <figure class="chart">
@@ -179,7 +190,17 @@ function showTip(e: MouseEvent | FocusEvent, chart: "heat" | "bars", text: strin
     </figure>
 
     <figure class="chart">
-      <figcaption>Contributions per month, by account</figcaption>
+      <figcaption class="chart-head">
+        <span>Contributions over time</span>
+        <span class="chart-controls">
+          <select v-model="period" aria-label="Period">
+            <option v-for="(text, key) in PERIODS" :key="key" :value="key">{{ text }}</option>
+          </select>
+          <select v-model="category" aria-label="Category">
+            <option v-for="(text, key) in CATEGORIES" :key="key" :value="key">{{ text }}</option>
+          </select>
+        </span>
+      </figcaption>
       <ul v-if="series.length > 1" class="legend">
         <li v-for="s in series" :key="s.label">
           <span class="swatch" :style="{ background: `var(--series-${s.slot})` }" />{{ s.label }}
@@ -192,7 +213,7 @@ function showTip(e: MouseEvent | FocusEvent, chart: "heat" | "bars", text: strin
             :viewBox="`0 -8 ${bars.width} ${PLOT_H + 32}`"
             :style="{ minWidth: `${bars.width}px` }"
             role="img"
-            aria-label="Monthly contributions bar chart"
+            :aria-label="`Contributions bar chart, ${PERIODS[period].toLowerCase()}`"
           >
             <g v-for="t in bars.ticks" :key="t">
               <line
@@ -211,35 +232,40 @@ function showTip(e: MouseEvent | FocusEvent, chart: "heat" | "bars", text: strin
                 {{ fmt(t) }}
               </text>
             </g>
-            <g v-for="c in bars.columns" :key="c.prefix">
+            <g v-for="c in bars.columns" :key="c.from">
               <template v-for="seg in c.segments" :key="seg.s.label">
                 <path
                   v-if="seg.isTop"
-                  :d="topRounded(seg.x, seg.y, BAR_W, seg.h)"
+                  :d="topRounded(seg.x, seg.y, bars.barWidth, seg.h)"
                   :fill="`var(--series-${seg.s.slot})`"
                   tabindex="0"
                   @mouseenter="
-                    showTip($event, 'bars', `${seg.s.label} · ${c.label}: ${plural(seg.n)}`)
+                    showTip($event, 'bars', `${seg.s.label} · ${c.title}: ${plural(seg.n)}`)
                   "
-                  @focus="showTip($event, 'bars', `${seg.s.label} · ${c.label}: ${plural(seg.n)}`)"
+                  @focus="showTip($event, 'bars', `${seg.s.label} · ${c.title}: ${plural(seg.n)}`)"
                   @blur="tip = null"
                 />
                 <rect
                   v-else
                   :x="seg.x"
                   :y="seg.y"
-                  :width="BAR_W"
+                  :width="bars.barWidth"
                   :height="seg.h"
                   :fill="`var(--series-${seg.s.slot})`"
                   tabindex="0"
                   @mouseenter="
-                    showTip($event, 'bars', `${seg.s.label} · ${c.label}: ${plural(seg.n)}`)
+                    showTip($event, 'bars', `${seg.s.label} · ${c.title}: ${plural(seg.n)}`)
                   "
-                  @focus="showTip($event, 'bars', `${seg.s.label} · ${c.label}: ${plural(seg.n)}`)"
+                  @focus="showTip($event, 'bars', `${seg.s.label} · ${c.title}: ${plural(seg.n)}`)"
                   @blur="tip = null"
                 />
               </template>
-              <text :x="c.x + BAR_W / 2" :y="PLOT_H + 18" text-anchor="middle" class="axis-label">
+              <text
+                :x="c.x + bars.barWidth / 2"
+                :y="PLOT_H + 18"
+                text-anchor="middle"
+                class="axis-label"
+              >
                 {{ c.label }}
               </text>
             </g>
