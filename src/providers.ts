@@ -20,6 +20,8 @@ export const accountStatsSchema = z.object({
   contributionsLastYear: z.number().nullable(),
   /** All-time contributions; only GitHub with a token exposes this. */
   contributionsAllTime: z.number().nullable(),
+  /** Last year's contributions per UTC day ("YYYY-MM-DD" → count, empty days omitted). */
+  contributionDays: z.record(z.string(), z.number()).nullable(),
 });
 
 export type AccountStats = z.infer<typeof accountStatsSchema>;
@@ -41,7 +43,8 @@ const MAX_REDIRECTS = 3;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_HTML_BYTES = 1024 * 1024;
-const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const YEAR_MS = 365 * DAY_MS;
 
 // ponytail: repo pages are capped to stay inside the subrequest budget;
 // stars of repos past the cap are not counted.
@@ -277,15 +280,28 @@ async function sumRepos(
 /** Contribution lookups are best-effort: a failure leaves the numbers null instead of hiding the account. */
 const orNull = <T>(promise: Promise<T>): Promise<T | null> => promise.catch(() => null);
 
+type Days = Record<string, number>;
+
 interface Contributions {
   lastYear: number | null;
   allTime: number | null;
+  days: Days | null;
 }
 
+const NO_CONTRIBUTIONS: Contributions = { lastYear: null, allTime: null, days: null };
+
 const collectionSchema = z
-  .object({ contributionCalendar: z.object({ totalContributions: optionalCount }) })
+  .object({
+    contributionCalendar: z.object({
+      totalContributions: optionalCount,
+      weeks: unknownList.optional().catch(undefined),
+    }),
+  })
   .nullable()
   .catch(null);
+
+const githubWeekSchema = z.object({ contributionDays: unknownList });
+const githubDaySchema = z.object({ date: z.string(), contributionCount: count });
 
 const graphqlSchema = z.object({
   data: z.object({ user: z.record(z.string(), collectionSchema) }),
@@ -312,8 +328,9 @@ async function githubContributionsGraphql(
     )
     .join("\n");
   const query =
-    "query($login: String!) { user(login: $login) { " +
-    `lastYear: contributionsCollection { contributionCalendar { totalContributions } }\n${perYear} } }`;
+    "query($login: String!) { user(login: $login) { lastYear: contributionsCollection { " +
+    "contributionCalendar { totalContributions weeks { contributionDays { date contributionCount } } } }\n" +
+    `${perYear} } }`;
 
   const json = await getJson("https://api.github.com/graphql", graphqlSchema, {
     headers: { ...headers, "content-type": "application/json" },
@@ -323,10 +340,18 @@ async function githubContributionsGraphql(
   const user = json?.data.user ?? {};
   const total = (key: string) => user[key]?.contributionCalendar.totalContributions ?? null;
 
+  const days = (user.lastYear?.contributionCalendar.weeks ?? [])
+    .flatMap((week) => githubWeekSchema.safeParse(week).data?.contributionDays ?? [])
+    .flatMap((item) => {
+      const d = githubDaySchema.safeParse(item).data;
+      return d ? [[Date.parse(d.date), d.contributionCount] as [number, number]] : [];
+    });
+
   const yearly = years.map((y) => total(`y${y}`));
   return {
     lastYear: total("lastYear"),
     allTime: yearly.every((n) => n !== null) ? yearly.reduce((a, n) => a + (n ?? 0), 0) : null,
+    days: lastYearDays(days),
   };
 }
 
@@ -338,7 +363,35 @@ async function githubContributionsPage(login: string): Promise<Contributions> {
   const html = res ? await readText(res, MAX_HTML_BYTES) : "";
   const match = /([\d,]+)\s+contributions?\s+in the last year/.exec(html);
 
-  return { lastYear: match ? Number(match[1]!.replaceAll(",", "")) : null, allTime: null };
+  return {
+    lastYear: match ? Number(match[1]!.replaceAll(",", "")) : null,
+    allTime: null,
+    days: lastYearDays(contributionGraphDays(html)),
+  };
+}
+
+/**
+ * Each graph cell is `<td data-date="YYYY-MM-DD" id="…">`, and its count is only in the matching
+ * `<tool-tip for="…">N contributions on …</tool-tip>`.
+ */
+function contributionGraphDays(html: string): [number, number][] {
+  const attr = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+
+  const dateById = new Map<string, string>();
+  for (const [td] of html.matchAll(/<td\b[^>]*\bdata-date="[^"]*"[^>]*>/g)) {
+    const id = attr(td, "id");
+    const date = attr(td, "data-date");
+    if (id && date) dateById.set(id, date);
+  }
+
+  const days: [number, number][] = [];
+  for (const [, id, n] of html.matchAll(
+    /<tool-tip\b[^>]*\bfor="([^"]*)"[^>]*>\s*([\d,]+) contributions? on/g,
+  )) {
+    const date = dateById.get(id!);
+    if (date) days.push([Date.parse(date), Number(n!.replaceAll(",", ""))]);
+  }
+  return days;
 }
 
 async function githubContributions(
@@ -350,41 +403,54 @@ async function githubContributions(
     const viaGraphql = await orNull(githubContributionsGraphql(login, createdAt, headers));
     if (viaGraphql?.lastYear != null) return viaGraphql;
   }
-  return (await orNull(githubContributionsPage(login))) ?? { lastYear: null, allTime: null };
+  return (await orNull(githubContributionsPage(login))) ?? NO_CONTRIBUTIONS;
 }
 
-/** Sums `entries` whose time falls within the last 365 days. */
-function sumLastYear(entries: Iterable<[time: number, count: number]>): number {
-  const since = Date.now() - YEAR_MS;
-  let total = 0;
-  for (const [time, n] of entries) if (time >= since) total += n;
-  return total;
+/**
+ * Buckets `entries` into UTC days over the last 365 days. Empty days are dropped, and so are
+ * future times, which only a hostile or misconfigured host would send.
+ */
+function lastYearDays(entries: Iterable<[time: number, count: number]>): Days {
+  const now = Date.now();
+  const days: Days = {};
+  for (const [time, n] of entries) {
+    if (!(time >= now - YEAR_MS && time <= now + DAY_MS) || n === 0) continue;
+    const day = new Date(time).toISOString().slice(0, 10);
+    days[day] = (days[day] ?? 0) + n;
+  }
+  return days;
 }
+
+const fromDays = (days: Days | null): Contributions => ({
+  lastYear: days && Object.values(days).reduce((a, n) => a + n, 0),
+  allTime: null,
+  days,
+});
 
 /** GitLab's public profile calendar: { "YYYY-MM-DD": count } for the past year. */
 const gitlabCalendarSchema = z.record(z.string(), count);
 
-async function gitlabContributions(host: string, username: string): Promise<number | null> {
+async function gitlabContributions(host: string, username: string): Promise<Days | null> {
   const calendar = await getJson(
     `https://${host}/users/${enc(username)}/calendar.json`,
     gitlabCalendarSchema,
   );
   if (!calendar) return null;
 
-  return sumLastYear(Object.entries(calendar).map(([day, n]) => [Date.parse(day), n]));
+  return lastYearDays(Object.entries(calendar).map(([day, n]) => [Date.parse(day), n]));
 }
 
 /** Gitea/Forgejo heatmap: [{ timestamp (seconds), contributions }]. */
 const heatmapEntrySchema = z.object({ timestamp: count, contributions: count });
 
-async function giteaContributions(host: string, username: string): Promise<number | null> {
+async function giteaContributions(host: string, username: string): Promise<Days | null> {
   const heatmap = await getJson(
     `https://${host}/api/v1/users/${enc(username)}/heatmap`,
     unknownList,
   );
   if (!heatmap) return null;
 
-  return sumLastYear(
+  return lastYearDays(
     heatmap.flatMap((item) => {
       const e = heatmapEntrySchema.safeParse(item);
       return e.success ? [[e.data.timestamp * 1000, e.data.contributions] as [number, number]] : [];
@@ -457,6 +523,7 @@ async function fetchGithubAs(username: string, token?: string): Promise<AccountS
     createdAt,
     contributionsLastYear: contributions.lastYear,
     contributionsAllTime: contributions.allTime,
+    contributionDays: contributions.days,
   };
 }
 
@@ -499,7 +566,7 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
   if (!user) return null;
 
   // ponytail: anonymous GitLab responses omit forked_from_project, so forks count as originals here.
-  const [totals, contributionsLastYear] = await Promise.all([
+  const [totals, days] = await Promise.all([
     sumRepos(
       LINKED_REPO_PAGES,
       100,
@@ -508,6 +575,7 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
     ),
     orNull(gitlabContributions(host, username)),
   ]);
+  const contributions = fromDays(days);
 
   return {
     provider: "gitlab",
@@ -520,8 +588,9 @@ export async function fetchGitlab(host: string, username: string): Promise<Accou
     followers: null,
     following: null,
     createdAt: null,
-    contributionsLastYear,
+    contributionsLastYear: contributions.lastYear,
     contributionsAllTime: null,
+    contributionDays: contributions.days,
   };
 }
 
@@ -547,7 +616,7 @@ export async function fetchGitea(
   const user = await getJson(`https://${host}/api/v1/users/${enc(username)}`, giteaUserSchema);
   if (!user || !equalsIgnoringCase(user.login, username)) return null;
 
-  const [totals, contributionsLastYear] = await Promise.all([
+  const [totals, days] = await Promise.all([
     sumRepos(
       LINKED_REPO_PAGES,
       50,
@@ -556,6 +625,7 @@ export async function fetchGitea(
     ),
     orNull(giteaContributions(host, username)),
   ]);
+  const contributions = fromDays(days);
 
   return {
     provider,
@@ -568,8 +638,9 @@ export async function fetchGitea(
     followers: user.followers_count,
     following: user.following_count,
     createdAt: user.created,
-    contributionsLastYear,
+    contributionsLastYear: contributions.lastYear,
     contributionsAllTime: null,
+    contributionDays: contributions.days,
   };
 }
 
@@ -613,5 +684,6 @@ export async function fetchBitbucket(workspace: string): Promise<AccountStats | 
     createdAt: ws.created_on,
     contributionsLastYear: null,
     contributionsAllTime: null,
+    contributionDays: null,
   };
 }

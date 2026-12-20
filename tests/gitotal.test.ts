@@ -322,6 +322,7 @@ describe("contributions", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const day = (offsetDays: number) => new Date(Date.now() - offsetDays * 86_400_000);
+  const dayKey = (offsetDays: number) => day(offsetDays).toISOString().slice(0, 10);
 
   it("sums GitHub's yearly GraphQL totals when a token is set", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -329,10 +330,20 @@ describe("contributions", () => {
       if (url.endsWith("/graphql")) {
         const calendar = (n: number) => ({ contributionCalendar: { totalContributions: n } });
         const year = new Date().getUTCFullYear();
+        const weeks = [
+          {
+            contributionDays: [
+              { date: dayKey(3), contributionCount: 4 },
+              { date: dayKey(2), contributionCount: 0 },
+              { date: "not a date", contributionCount: 9 },
+              "junk",
+            ],
+          },
+        ];
         return Response.json({
           data: {
             user: {
-              lastYear: calendar(40),
+              lastYear: { contributionCalendar: { totalContributions: 40, weeks } },
               [`y${year - 1}`]: calendar(30),
               [`y${year}`]: calendar(20),
             },
@@ -348,13 +359,21 @@ describe("contributions", () => {
     const stats = await fetchGithub("ro80t", "secret");
     expect(stats?.contributionsLastYear).toBe(40);
     expect(stats?.contributionsAllTime).toBe(50);
+    expect(stats?.contributionDays).toStrictEqual({ [dayKey(3)]: 4 });
   });
 
   it("reads the public contribution graph without a token", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.includes("/contributions")) {
-        return new Response("<h2>\n  4,516\n  contributions\n    in the last year\n</h2>");
+        return new Response(
+          "<h2>\n  4,516\n  contributions\n    in the last year\n</h2>" +
+            `<td tabindex="0" data-date="${dayKey(1)}" id="contribution-day-component-0-0">` +
+            `<td data-date="${dayKey(2)}" id="contribution-day-component-0-1">` +
+            '<tool-tip id="t1" for="contribution-day-component-0-0" class="sr-only">' +
+            "1,234 contributions on May 1st.</tool-tip>" +
+            '<tool-tip id="t2" for="contribution-day-component-0-1">No contributions on May 2nd.</tool-tip>',
+        );
       }
       return Response.json(url.endsWith("/users/ro80t") ? { login: "ro80t" } : []);
     });
@@ -362,6 +381,7 @@ describe("contributions", () => {
     const stats = await fetchGithub("ro80t");
     expect(stats?.contributionsLastYear).toBe(4516);
     expect(stats?.contributionsAllTime).toBeNull();
+    expect(stats?.contributionDays).toStrictEqual({ [dayKey(1)]: 1234 });
   });
 
   it("counts only the last year from Gitea heatmaps and GitLab calendars", async () => {
@@ -370,7 +390,10 @@ describe("contributions", () => {
       if (url.endsWith("/heatmap")) {
         return Response.json([
           { timestamp: Math.floor(day(10).getTime() / 1000), contributions: 3 },
+          { timestamp: Math.floor(day(10).getTime() / 1000), contributions: 2 },
           { timestamp: Math.floor(day(400).getTime() / 1000), contributions: 99 },
+          { timestamp: Math.floor(day(-30).getTime() / 1000), contributions: 99 },
+          { timestamp: Number.MAX_SAFE_INTEGER, contributions: 99 },
         ]);
       }
       if (url.endsWith("/calendar.json")) {
@@ -381,8 +404,13 @@ describe("contributions", () => {
       return Response.json([]);
     });
 
-    expect((await fetchGitea("forgejo", "codeberg.org", "me"))?.contributionsLastYear).toBe(3);
-    expect((await fetchGitlab("gitlab.com", "me"))?.contributionsLastYear).toBe(2);
+    const gitea = await fetchGitea("forgejo", "codeberg.org", "me");
+    expect(gitea?.contributionsLastYear).toBe(5);
+    expect(gitea?.contributionDays).toStrictEqual({ [dayKey(10)]: 5 });
+
+    const gitlab = await fetchGitlab("gitlab.com", "me");
+    expect(gitlab?.contributionsLastYear).toBe(2);
+    expect(gitlab?.contributionDays).toStrictEqual({ [dayKey(5)]: 2 });
   });
 
   it("keeps the account when the contribution lookup fails", async () => {
@@ -395,6 +423,7 @@ describe("contributions", () => {
     const stats = await fetchGitea("gitea", "gitea.com", "me");
     expect(stats?.username).toBe("me");
     expect(stats?.contributionsLastYear).toBeNull();
+    expect(stats?.contributionDays).toBeNull();
   });
 });
 

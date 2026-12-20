@@ -1,5 +1,13 @@
 <script setup lang="ts">
+import { defineAsyncComponent, onMounted, ref } from "vue";
 import type { Props } from "./[username].server";
+
+// Charts render only in the browser, and their code loads as a separate chunk after hydration.
+const ContributionCharts = defineAsyncComponent(
+  () => import("../../src/components/ContributionCharts.vue"),
+);
+const mounted = ref(false);
+onMounted(() => (mounted.value = true));
 
 const { username, profile, error } = defineProps<Props>();
 
@@ -49,6 +57,8 @@ const LABELS: Record<string, string> = {
         ><span>all-time contributions on GitHub</span>
       </div>
     </section>
+
+    <ContributionCharts v-if="mounted" :accounts="profile.accounts" />
 
     <section>
       <h2>Accounts</h2>
