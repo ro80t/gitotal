@@ -5,7 +5,7 @@ vi.mock("void", () => ({ waitUntil: () => {} }));
 const { parseGithubConfig, parseLinkedConfig, allowsGithubUser, jsonSchemas } =
   await import("../src/config");
 const { redirectTarget } = await import("../src/redirect");
-const { periodBuckets, sumBucket } = await import("../src/chart");
+const { niceStep, periodBuckets, sumBucket } = await import("../src/chart");
 const { buildProfile, getProfile } = await import("../src/profile");
 const {
   enc,
@@ -659,5 +659,18 @@ describe("periodBuckets", () => {
       { "2026-12-20": 1 },
     ];
     expect(sumBucket(days, dec!)).toBe(6);
+  });
+});
+
+describe("niceStep", () => {
+  it.each([
+    [0.3, 1],
+    [1.5, 2],
+    [3, 5],
+    [7, 10],
+    [42, 50],
+    [130, 200],
+  ])("rounds %d up to %d", (raw, step) => {
+    expect(niceStep(raw)).toBe(step);
   });
 });

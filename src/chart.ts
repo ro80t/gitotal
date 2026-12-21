@@ -70,3 +70,19 @@ export const sumBucket = (days: Record<string, number>[], bucket: Bucket) =>
       Object.entries(d).reduce((m, [k, v]) => (k >= bucket.from && k < bucket.to ? m + v : m), 0),
     0,
   );
+
+/** Today at UTC midnight. */
+export const utcToday = () => new Date(new Date().toISOString().slice(0, 10));
+
+/** Rounds an axis step up to 1, 2 or 5 times a power of ten. */
+export function niceStep(raw: number) {
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(raw, 1)));
+  const n = raw / magnitude;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * magnitude;
+}
+
+/** SVG path of a bar sitting on the baseline, with only its top corners rounded when `rounded`. */
+export function barPath(x: number, y: number, w: number, h: number, rounded: boolean) {
+  const r = rounded ? Math.min(4, h, w / 2) : 0;
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}

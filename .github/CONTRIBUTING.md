@@ -72,6 +72,7 @@ chore(deps): bump vite to 8.5.0
 | `src/config.ts`    | zod schemas for both `config.json` formats (source of the JSON Schemas) |
 | `src/providers.ts` | Fetching and sanitising stats from each Git host                        |
 | `src/profile.ts`   | Verification, totals and the Cache API layer                            |
+| `src/components/`  | Vue components: `landing/`, `profile/` and `charts/` (client-only)      |
 
 New top-level pages must be added to `RESERVED` in `src/redirect.ts`; a unit test fails if you
 forget.
