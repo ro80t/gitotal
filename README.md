@@ -67,18 +67,18 @@ redirects there. GitHub stats show up automatically. To add other hosts:
   "accounts": [
     { "type": "gitlab", "username": "you" },
     { "type": "gitlab", "host": "gitlab.example.com", "username": "you" },
-    { "type": "forgejo", "host": "codeberg.org", "username": "you" },
+    { "type": "codeberg", "username": "you" },
     { "type": "gitea", "host": "git.example.com", "username": "you" },
     { "type": "bitbucket", "username": "your-workspace" }
   ]
 }
 ```
 
-| Field      | Required | Description                                                                                                                 |
-| ---------- | :------: | --------------------------------------------------------------------------------------------------------------------------- |
-| `type`     |    ✓     | `gitlab`, `gitea`, `forgejo` (Codeberg runs Forgejo) or `bitbucket`.                                                        |
-| `host`     |          | Public hostname. Defaults to `gitlab.com`, `gitea.com`, `codeberg.org` and `bitbucket.org` (Bitbucket: bitbucket.org only). |
-| `username` |    ✓     | Your username on that host. Up to 8 accounts.                                                                               |
+| Field      | Required | Description                                                                                                                      |
+| ---------- | :------: | -------------------------------------------------------------------------------------------------------------------------------- |
+| `type`     |    ✓     | `gitlab`, `gitea`, `forgejo`, `codeberg` (shorthand for Forgejo on codeberg.org) or `bitbucket`.                                 |
+| `host`     |          | Public hostname. Defaults to `gitlab.com`, `gitea.com`, `codeberg.org` and `bitbucket.org` (Codeberg, Bitbucket: own host only). |
+| `username` |    ✓     | Your username on that host. Up to 8 accounts.                                                                                    |
 
 **2. On every linked account** — add `gitotal/config.json` to the public `<name>/<name>`
 repository on that host, pointing back to your GitHub account:

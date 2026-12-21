@@ -607,9 +607,9 @@ const giteaRepoSchema = z
   .object({ fork: z.boolean().catch(false), stars_count: count, forks_count: count })
   .transform((r) => ({ fork: r.fork, stars: r.stars_count, forks: r.forks_count }));
 
-/** Gitea and Forgejo (e.g. Codeberg) share the same API. */
+/** Gitea, Forgejo and Codeberg share the same API. */
 export async function fetchGitea(
-  provider: "gitea" | "forgejo",
+  provider: "gitea" | "forgejo" | "codeberg",
   host: string,
   username: string,
 ): Promise<AccountStats | null> {

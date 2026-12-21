@@ -17,6 +17,7 @@ const LABELS: Record<string, string> = {
   gitlab: "GitLab",
   gitea: "Gitea",
   forgejo: "Forgejo",
+  codeberg: "Codeberg",
   bitbucket: "Bitbucket",
 };
 </script>

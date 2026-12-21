@@ -8,8 +8,8 @@ import { SITE_URL } from "./site";
 // GitHub needs up to 7, each linked account up to 5 (config, user, 2 repo pages, contributions).
 export const MAX_ACCOUNTS = 8;
 
-export const providerSchema = z.enum(["gitlab", "gitea", "forgejo", "bitbucket"], {
-  error: 'type must be "gitlab", "gitea", "forgejo" or "bitbucket"',
+export const providerSchema = z.enum(["gitlab", "gitea", "forgejo", "codeberg", "bitbucket"], {
+  error: 'type must be "gitlab", "gitea", "forgejo", "codeberg" or "bitbucket"',
 });
 export type LinkedProvider = z.infer<typeof providerSchema>;
 
@@ -17,6 +17,7 @@ export const DEFAULT_HOSTS: Record<LinkedProvider, string> = {
   gitlab: "gitlab.com",
   gitea: "gitea.com",
   forgejo: "codeberg.org",
+  codeberg: "codeberg.org",
   bitbucket: "bitbucket.org",
 };
 
@@ -29,7 +30,7 @@ const $schema = z.string().optional();
 const accountSchema = z
   .strictObject({
     type: providerSchema.describe(
-      "API flavour of the host. Forgejo (e.g. Codeberg) uses the Gitea API.",
+      "API flavour of the host. Forgejo and Codeberg use the Gitea API.",
     ),
 
     host: z
@@ -39,7 +40,7 @@ const accountSchema = z
       .describe(
         "Hostname without scheme. " +
           "Defaults: gitlab → gitlab.com, gitea → gitea.com, forgejo → codeberg.org. " +
-          "bitbucket supports bitbucket.org only.",
+          "codeberg supports codeberg.org only, bitbucket supports bitbucket.org only.",
       ),
 
     username: z
@@ -54,6 +55,11 @@ const accountSchema = z
   // Bitbucket Data Center has a different API, so only bitbucket.org is supported.
   .refine((a) => a.type !== "bitbucket" || !a.host || a.host.toLowerCase() === "bitbucket.org", {
     error: 'bitbucket only supports host "bitbucket.org"',
+    path: ["host"],
+  })
+  // Shorthand for forgejo on codeberg.org; other Forgejo instances use type "forgejo".
+  .refine((a) => a.type !== "codeberg" || !a.host || a.host.toLowerCase() === "codeberg.org", {
+    error: 'codeberg only supports host "codeberg.org"',
     path: ["host"],
   });
 
@@ -83,7 +89,7 @@ export const linkedConfigSchema = z
   .meta({
     title: "gitotal linked account config",
     description:
-      "gitotal/config.json in <user>/<user> on GitLab, Gitea, Forgejo or Bitbucket. " +
+      "gitotal/config.json in <user>/<user> on GitLab, Gitea, Forgejo, Codeberg or Bitbucket. " +
       "Allows the named GitHub user to show this account on gitotal.",
   });
 

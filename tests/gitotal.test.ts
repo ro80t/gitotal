@@ -86,6 +86,14 @@ describe("config parsing", () => {
       parseGithubConfig({ accounts: [{ type: "bitbucket", username: "a" }] }).accounts,
     ).toEqual([{ type: "bitbucket", host: "bitbucket.org", username: "a" }]);
     expect(() =>
+      parseGithubConfig({
+        accounts: [{ type: "codeberg", host: "git.example.com", username: "a" }],
+      }),
+    ).toThrow('codeberg only supports host "codeberg.org"');
+    expect(parseGithubConfig({ accounts: [{ type: "codeberg", username: "a" }] }).accounts).toEqual(
+      [{ type: "codeberg", host: "codeberg.org", username: "a" }],
+    );
+    expect(() =>
       parseGithubConfig({ accounts: Array(9).fill({ type: "gitlab", username: "a" }) }),
     ).toThrow("at most 8 accounts");
   });
@@ -109,7 +117,7 @@ describe("generated JSON Schemas", () => {
           maxItems: 8,
           items: {
             required: ["type", "username"],
-            properties: { type: { enum: ["gitlab", "gitea", "forgejo", "bitbucket"] } },
+            properties: { type: { enum: ["gitlab", "gitea", "forgejo", "codeberg", "bitbucket"] } },
           },
         },
       },

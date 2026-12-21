@@ -17,7 +17,7 @@ const githubExample = JSON.stringify(
     accounts: [
       { type: "gitlab", username: "your-gitlab-name" },
       { type: "gitlab", host: "gitlab.example.com", username: "you" },
-      { type: "forgejo", host: "codeberg.org", username: "your-codeberg-name" },
+      { type: "codeberg", username: "your-codeberg-name" },
       { type: "gitea", host: "git.example.com", username: "you" },
       { type: "bitbucket", username: "your-bitbucket-workspace" },
     ],
@@ -143,9 +143,10 @@ const preview = [
     <p class="eyebrow">Setup</p>
     <h2>Two small JSON files</h2>
     <p class="muted">
-      <code>type</code> is <code>gitlab</code>, <code>gitea</code>, <code>forgejo</code> or
-      <code>bitbucket</code>. <code>host</code> defaults to gitlab.com, gitea.com, codeberg.org and
-      bitbucket.org (Bitbucket supports bitbucket.org only). Up to 8 accounts.
+      <code>type</code> is <code>gitlab</code>, <code>gitea</code>, <code>forgejo</code>,
+      <code>codeberg</code> or <code>bitbucket</code>. <code>host</code> defaults to gitlab.com,
+      gitea.com, codeberg.org and bitbucket.org (Codeberg and Bitbucket support only their own
+      host). Up to 8 accounts.
     </p>
 
     <div class="code-grid">
