@@ -90,6 +90,21 @@ const equalsIgnoringCase = (value: string, expected: string) =>
   value.toLowerCase() === expected.toLowerCase();
 
 /**
+ * Logs why a host refused us (rate limit, abuse detection, blocked UA …) so production logs show
+ * the actual reason. Path only: query strings may carry user input and stay out of logs.
+ */
+async function logRejection(res: Response, target: URL) {
+  const message = await readText(res, 4096).catch(() => "(body too large)");
+  console.warn(`${target.host} ${res.status} ${target.pathname}`, {
+    message: message.slice(0, 500),
+    rateLimitRemaining: res.headers.get("x-ratelimit-remaining"),
+    rateLimitReset: res.headers.get("x-ratelimit-reset"),
+    retryAfter: res.headers.get("retry-after"),
+    requestId: res.headers.get("x-github-request-id"),
+  });
+}
+
+/**
  * GET with a timeout; null on 404. Redirects are followed only within the same origin, so a
  * self-hosted instance can't bounce gitotal (or GitHub's Authorization header) to another server.
  */
@@ -121,6 +136,7 @@ async function request(
     }
 
     if (res.status === 404) return null;
+    if (res.status === 403 || res.status === 429) await logRejection(res, target);
     if (!res.ok) throw new HttpError(target.host, res.status);
 
     return res;
