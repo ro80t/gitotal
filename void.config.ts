@@ -6,6 +6,8 @@ export default defineConfig({
     routes: [{ pattern: "gitotal.com", custom_domain: true }],
     workers_dev: true,
     preview_urls: true,
+    // Workers Logs: keeps console output (e.g. upstream 403 reasons) searchable in the dashboard.
+    observability: { enabled: true },
   },
   head: {
     title: "gitotal — all your Git stats in one place",

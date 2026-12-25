@@ -277,6 +277,25 @@ describe("hostile upstream data", () => {
     await expect(fetchGitea("gitea", "evil.example", "a")).rejects.toThrow(HttpError);
   });
 
+  it("logs the reason a host gives for a 403", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json(
+        { message: "API rate limit exceeded" },
+        { status: 403, headers: { "x-ratelimit-remaining": "0" } },
+      ),
+    );
+
+    await expect(fetchGitea("gitea", "git.example.com", "a")).rejects.toThrow(HttpError);
+    expect(warn.mock.calls[0]).toEqual([
+      "git.example.com 403 /api/v1/users/a",
+      expect.objectContaining({
+        message: expect.stringContaining("API rate limit exceeded"),
+        rateLimitRemaining: "0",
+      }),
+    ]);
+  });
+
   it("refuses oversized responses", async () => {
     const huge = JSON.stringify({ github: "a".repeat(100_000) });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(huge));

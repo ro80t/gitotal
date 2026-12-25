@@ -157,6 +157,27 @@ curl https://gitotal.com/api/u/<github-username>
 | `502`  | GitHub could not be reached   |
 | `503`  | GitHub API rate limit reached |
 
+### README card
+
+`GET /card/<github-username>.svg` renders your totals as an SVG card, cached for 10 minutes.
+
+| Query    | Default | Values                                                                                                                                                                                                                                                                                                                        |
+| -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`  | `light` | `light`, `dark`                                                                                                                                                                                                                                                                                                               |
+| `layout` | `stats` | `stats`; `compact` (one row of big numbers); `grid` (contributions over four tiles); `badge` (one-line pill); `heatmap` (contribution calendar across all hosts); `hosts` (one row per linked account); `trophies` (Bronze to Platinum tiers per total); `bars` (monthly contributions); `donut` (contribution share by host) |
+
+```html
+<picture>
+  <source
+    media="(prefers-color-scheme: dark)"
+    srcset="https://gitotal.com/card/<github-username>.svg?theme=dark"
+  />
+  <img src="https://gitotal.com/card/<github-username>.svg" alt="gitotal stats" />
+</picture>
+```
+
+Errors use the same status codes as the JSON API, as plain text.
+
 ## 🛠 Development
 
 **Requirements:** [Bun](https://bun.sh) 1.4+ and Node.js 24.22+ (required by the Void CLI).
@@ -188,7 +209,7 @@ token falls back to anonymous access automatically.
 
 ```text
 pages/          Vue pages (server-rendered) and their .server.ts loaders
-routes/         JSON API and generated JSON Schemas
+routes/         JSON API, SVG cards and generated JSON Schemas
 middleware/     /<username> → /u/<username> redirect
 src/            Config schemas (zod), providers, caching, shared code
 tests/          Unit tests (Vitest)
