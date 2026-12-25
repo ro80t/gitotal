@@ -92,11 +92,15 @@ const equalsIgnoringCase = (value: string, expected: string) =>
 /**
  * Logs why a host refused us (rate limit, abuse detection, blocked UA …) so production logs show
  * the actual reason. Path only: query strings may carry user input and stay out of logs.
+ * One object, because Workers Logs promotes a `message` key over the other arguments.
  */
 async function logRejection(res: Response, target: URL) {
-  const message = await readText(res, 4096).catch(() => "(body too large)");
-  console.warn(`${target.host} ${res.status} ${target.pathname}`, {
-    message: message.slice(0, 500),
+  const body = await readText(res, 4096).catch(() => "(body too large)");
+  console.warn({
+    message: `${target.host} ${res.status} ${target.pathname}`,
+    body: body.slice(0, 500),
+    contentType: res.headers.get("content-type"),
+    server: res.headers.get("server"),
     rateLimitRemaining: res.headers.get("x-ratelimit-remaining"),
     rateLimitReset: res.headers.get("x-ratelimit-reset"),
     retryAfter: res.headers.get("retry-after"),

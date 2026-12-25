@@ -288,9 +288,9 @@ describe("hostile upstream data", () => {
 
     await expect(fetchGitea("gitea", "git.example.com", "a")).rejects.toThrow(HttpError);
     expect(warn.mock.calls[0]).toEqual([
-      "git.example.com 403 /api/v1/users/a",
       expect.objectContaining({
-        message: expect.stringContaining("API rate limit exceeded"),
+        message: "git.example.com 403 /api/v1/users/a",
+        body: expect.stringContaining("API rate limit exceeded"),
         rateLimitRemaining: "0",
       }),
     ]);
