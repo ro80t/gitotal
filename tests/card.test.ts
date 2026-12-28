@@ -53,7 +53,13 @@ describe("renderCard", () => {
       const svg = renderCard({ ...profile, username: "<x>" }, "dark", layout);
       expect(svg).toMatch(/^<svg [^>]*width="\d+(\.\d+)?" height="\d+(\.\d+)?"/);
       expect(svg).not.toContain("<x>");
-      expect(svg).toContain("4,516");
+    },
+  );
+
+  it.each(LAYOUTS.filter((layout) => layout !== "daily"))(
+    "shows the last-year total in the %s layout",
+    (layout) => {
+      expect(renderCard(profile, "light", layout)).toContain("4,516");
     },
   );
 
@@ -80,6 +86,27 @@ describe("renderCard", () => {
     const svg = renderCard(profile, "light", "bars");
     expect(svg).toContain(">Jan</text>");
     expect(svg.match(/<path d="M/g)?.length).toBe(1);
+  });
+
+  it("draws one bar per active day of the last 30, ending on fetchedAt", () => {
+    const days = { "2025-12-02": 9, "2025-12-03": 4, "2025-12-25": 1, "2026-01-01": 3 };
+    const svg = renderCard(
+      { ...profile, accounts: [account("github", "alice", days), profile.accounts[1]!] },
+      "light",
+      "daily",
+    );
+    expect(svg.match(/<path d="M/g)?.length).toBe(3); // Dec 2 is the 31st day back
+    expect(svg).toContain(">10 contributions in the last 30 days</text>");
+    expect(svg).toContain(">Jan 1</text>");
+    expect(svg).toContain(">Dec 25</text>");
+    expect(svg).not.toContain(">Dec 26</text>");
+  });
+
+  it("shows a dash in the daily layout when no host exposes daily counts", () => {
+    const accounts = [account("github", "alice", null)];
+    expect(renderCard({ ...profile, accounts }, "light", "daily")).toContain(
+      ">— contributions in the last 30 days</text>",
+    );
   });
 
   it("splits the donut by host and handles a profile without contributions", () => {

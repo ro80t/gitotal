@@ -15,6 +15,7 @@ const LABELS: Record<Layout, string> = {
   hosts: "Hosts",
   trophies: "Trophies",
   bars: "Bar chart",
+  daily: "Last 30 days",
   donut: "Donut",
 };
 

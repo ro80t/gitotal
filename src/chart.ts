@@ -23,6 +23,9 @@ const MONTH_YEAR = utc({ month: "short", year: "numeric" });
 const MONTH_DAY = utc({ month: "short", day: "numeric" });
 const FULL_DATE = utc({ dateStyle: "medium" });
 
+/** A "YYYY-MM-DD" key as "Jan 5". */
+export const monthDay = (key: string) => MONTH_DAY.format(new Date(key));
+
 /** The bars for `period`, oldest first; the last one contains `today` (a UTC midnight). */
 export function periodBuckets(period: Period, today: Date): Bucket[] {
   const t = today.getTime();

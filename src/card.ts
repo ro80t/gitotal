@@ -1,4 +1,4 @@
-import { barPath, niceStep, periodBuckets, sumBucket } from "./chart";
+import { barPath, monthDay, niceStep, periodBuckets, sumBucket, type Bucket } from "./chart";
 import { fmt, PROVIDER_LABELS } from "./format";
 import type { Profile } from "./profile";
 
@@ -26,6 +26,7 @@ export const LAYOUTS = [
   "hosts",
   "trophies",
   "bars",
+  "daily",
   "donut",
 ] as const;
 export type Layout = (typeof LAYOUTS)[number];
@@ -343,11 +344,14 @@ function trophiesLayout(profile: CardProfile, c: Colors) {
   return svg(profile, c, width, height, header(profile, c, width) + tiles);
 }
 
-/** Contributions per month over the last year, from every host's daily counts. */
-function barsLayout(profile: CardProfile, c: Colors) {
-  const days = profile.accounts.map((a) => a.contributionDays ?? {});
-  const buckets = periodBuckets("year", new Date(profile.fetchedAt.slice(0, 10)));
-  const values = buckets.map((b) => sumBucket(days, b));
+/** Bar chart with one bar per bucket; a bucket with an empty label gets no tick text. */
+function barChart(
+  profile: CardProfile,
+  c: Colors,
+  buckets: Bucket[],
+  values: number[],
+  caption: string,
+) {
   const width = 480;
   const plotLeft = 56;
   const plotTop = 68;
@@ -374,7 +378,9 @@ function barsLayout(profile: CardProfile, c: Colors) {
         (h > 0
           ? `<path d="${barPath(x, yOf(values[i]!), barW, h, true)}" fill="${ACCENT}"/>`
           : "") +
-        text(x + barW / 2, plotTop + plotH + 16, c.muted, 10, b.label, ` text-anchor="middle"`)
+        (b.label
+          ? text(x + barW / 2, plotTop + plotH + 16, c.muted, 10, b.label, ` text-anchor="middle"`)
+          : "")
       );
     })
     .join("");
@@ -384,16 +390,40 @@ function barsLayout(profile: CardProfile, c: Colors) {
     c,
     width,
     height,
-    header(profile, c, width) +
-      grid +
-      bars +
-      text(
-        24,
-        height - 14,
-        c.muted,
-        12,
-        `${fmt(profile.totals.contributionsLastYear)} contributions in the last year`,
-      ),
+    header(profile, c, width) + grid + bars + text(24, height - 14, c.muted, 12, caption),
+  );
+}
+
+/** Contributions per month over the last year, from every host's daily counts. */
+function barsLayout(profile: CardProfile, c: Colors) {
+  const days = profile.accounts.map((a) => a.contributionDays ?? {});
+  const buckets = periodBuckets("year", new Date(profile.fetchedAt.slice(0, 10)));
+  return barChart(
+    profile,
+    c,
+    buckets,
+    buckets.map((b) => sumBucket(days, b)),
+    `${fmt(profile.totals.contributionsLastYear)} contributions in the last year`,
+  );
+}
+
+/** Contributions per day over the last 30 days, ending on fetchedAt. */
+function dailyLayout(profile: CardProfile, c: Colors) {
+  const days = profile.accounts.flatMap((a) => (a.contributionDays ? [a.contributionDays] : []));
+  const buckets = periodBuckets("month", new Date(profile.fetchedAt.slice(0, 10)));
+  const values = buckets.map((b) => sumBucket(days, b));
+  // No host exposing daily counts is "unknown", not zero.
+  const total = days.length ? values.reduce((n, v) => n + v, 0) : null;
+  return barChart(
+    profile,
+    c,
+    // 30 dates don't fit under the bars: label one a week, counting back from the last day.
+    buckets.map((b, i) => ({
+      ...b,
+      label: (buckets.length - 1 - i) % 7 === 0 ? monthDay(b.from) : "",
+    })),
+    values,
+    `${fmt(total)} contributions in the last 30 days`,
   );
 }
 
@@ -471,6 +501,7 @@ const RENDERERS: Record<Layout, (profile: CardProfile, c: Colors) => string> = {
   hosts: hostsLayout,
   trophies: trophiesLayout,
   bars: barsLayout,
+  daily: dailyLayout,
   donut: donutLayout,
 };
 
